@@ -6,19 +6,18 @@
     <description>oh-my-opensnap 업데이트</description>
     <language>ko</language>
     <item>
-      <title>1.0.101</title>
-      <pubDate>일, 06 12월 2026 03:33:24 +0000</pubDate>
-      <sparkle:version>102</sparkle:version>
-      <sparkle:shortVersionString>1.0.101</sparkle:shortVersionString>
+      <title>1.0.102</title>
+      <pubDate>일, 06 12월 2026 15:10:09 +0000</pubDate>
+      <sparkle:version>103</sparkle:version>
+      <sparkle:shortVersionString>1.0.102</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-      <description><![CDATA[<h2>oh-my-opensnap 1.0.101</h2>
+      <description><![CDATA[<h2>oh-my-opensnap 1.0.102</h2>
 <ul>
-<li>브라우저·문서 등 긴 화면을 한 장으로 이어 찍는 스크롤 캡처 추가 — 창 본문 스냅이나 영역 선택 후 선택 툴바의 "스크롤(S)"을 누르고 아래로 스크롤하면 실시간으로 이어 붙임</li>
-<li>추가 권한 없이 수동 스크롤로 바로 동작하며, 손쉬운 사용 권한이 있으면 진행 HUD의 "자동 스크롤(A)"으로 페이지 끝까지 자동으로 내려가며 캡처 가능</li>
-<li>웹사이트 상단 고정 헤더·하단 고정 푸터와 오른쪽 스크롤바 움직임을 자동 감지해 중복 없이 깔끔하게 이어 붙이고, 진행 HUD에서 실시간 세로 미리보기와 현재 픽셀 크기를 함께 표시</li>
-<li>보관함에서 세로로 긴 스크롤 캡처 이미지를 열 때 글자가 바로 읽히도록 가로 폭에 맞춰 맨 위부터 표시하도록 개선</li>
+<li>스크롤 캡처에서 브라우저의 링크 주소 말풍선과 스크롤바가 이음새마다 선처럼 찍히던 문제 수정</li>
+<li>빠르게 스크롤하거나 위로 되돌아가거나 페이지 끝에서 튕길 때 같은 구간이 반복되거나 글자가 반쯤 잘려 겹치던 문제 수정</li>
+<li>초당 캡처 프레임을 두 배로 늘려 빠른 스크롤도 더 잘 따라가고, 너무 빨라 위치를 놓치면 엉뚱한 화면을 붙이지 않고 "조금 위로 올렸다가 천천히 내려 주세요"로 안내</li>
 </ul>]]></description>
-      <enclosure url="https://raw.githubusercontent.com/Canine89/oh-my-opensnap/main/updates/oh-my-opensnap-1.0.101.zip" type="application/octet-stream" sparkle:edSignature="54W0cmyUFjUHfD0rnb3Z1XjOyrVdpMRLqMrlQAwBqy6uH0GClJuw3Fj9PQ1m8UpJbBR+w6i4C18ODGVsqx8iBg==" length="5356018" />
+      <enclosure url="https://raw.githubusercontent.com/Canine89/oh-my-opensnap/main/updates/oh-my-opensnap-1.0.102.zip" type="application/octet-stream" sparkle:edSignature="2XViutzrLFuvaXImwgwK3oPq9sKBN3kJ/QMvL7mCKCaZ0hLj2aueuY7mgmvVRL1B8uihkWScantd3owaNAuuAQ==" length="5370529" />
     </item>
   </channel>
 </rss>
