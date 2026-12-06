@@ -160,10 +160,122 @@ final class ScrollCaptureStitcherTests: XCTestCase {
         XCTAssertLessThanOrEqual(preview.height, 340)
     }
 
+    /// 브라우저가 화면 아래에 겹쳐 그리는 링크 주소 말풍선이 이음새마다 찍히면 안 된다.
+    func testBottomOverlayIsNotStampedAtEverySeam() throws {
+        let width = 320
+        let viewportHeight = 400
+        let page = try makeDistinctivePage(width: width, height: 1400)
+        let offsets = Array(stride(from: 0, through: 900, by: 60))
+
+        let stitcher = ScrollCaptureStitcher()
+        for y in offsets {
+            let frame = try makeFrame(from: page, scrollY: y, viewportHeight: viewportHeight) { ctx in
+                // 왼쪽 아래 120×30 말풍선(CGContext 좌하단 원점)
+                ctx.setFillColor(CGColor(srgbRed: 0.93, green: 0.93, blue: 0.93, alpha: 1))
+                ctx.fill(CGRect(x: 0, y: 0, width: 120, height: 30))
+            }
+            stitcher.append(frame)
+        }
+
+        let stitched = try XCTUnwrap(stitcher.renderFinalImage())
+        XCTAssertEqual(stitched.height, 900 + viewportHeight, accuracy: 1)
+        // 마지막 화면 맨 아래(실제로 말풍선이 떠 있던 자리)를 뺀 모든 줄이 원본과 같아야 한다.
+        let bad = try mismatchedRows(stitched, page, x: 60, rows: 0..<(stitched.height - 30))
+        XCTAssertEqual(bad, [], "말풍선이 중간에 찍힌 줄")
+    }
+
+    /// 위로 되돌아갔다 다시 내려와도 같은 내용이 두 번 붙지 않는다.
+    func testScrollingBackUpDoesNotDuplicateContent() throws {
+        let width = 320
+        let viewportHeight = 400
+        let page = try makeDistinctivePage(width: width, height: 1400)
+        let offsets = [0, 150, 300, 220, 120, 200, 340, 480, 600]
+
+        let stitcher = ScrollCaptureStitcher()
+        for y in offsets {
+            stitcher.append(try XCTUnwrap(page.cropping(to: CGRect(x: 0, y: y, width: width, height: viewportHeight))))
+        }
+
+        let stitched = try XCTUnwrap(stitcher.renderFinalImage())
+        XCTAssertEqual(stitched.height, 600 + viewportHeight)
+        let bad = try mismatchedRows(stitched, page, x: 160, rows: 0..<stitched.height)
+        XCTAssertEqual(bad, [])
+    }
+
+    /// 스크롤하는 동안만 보이는 오버레이 스크롤바 손잡이가 결과에 남지 않는다.
+    func testRemovesOverlayScrollbarThumb() throws {
+        // 멈춘 뒤 손잡이가 사라진 같은 화면이 한 번 더 들어오는 경우
+        let rows = try thumbRowsAfterScrolling(finalThumbAlphas: [0])
+        XCTAssertEqual(rows, [], "스크롤바 손잡이가 남은 줄")
+    }
+
+    /// 손잡이가 서서히 사라지는 도중(같은 자리 프레임)에 완료해도 남지 않는다.
+    func testRemovesFadingScrollbarThumbWhenFinishingEarly() throws {
+        let rows = try thumbRowsAfterScrolling(finalThumbAlphas: [0.6, 0.3])
+        XCTAssertEqual(rows, [], "흐려지던 스크롤바 손잡이가 남은 줄")
+    }
+
+    private func thumbRowsAfterScrolling(finalThumbAlphas: [CGFloat]) throws -> [Int] {
+        let width = 320
+        let viewportHeight = 400
+        let page = try makeTextLikePage(width: width, height: 1600)
+        let stitcher = ScrollCaptureStitcher(overlayEdgeWidth: 24)
+
+        func frame(_ y: Int, thumbAlpha: CGFloat) throws -> CGImage {
+            try makeFrame(from: page, scrollY: y, viewportHeight: viewportHeight) { ctx in
+                guard thumbAlpha > 0 else { return }
+                let thumbTop = 10 + y * (viewportHeight - 120) / 1200
+                ctx.setFillColor(CGColor(srgbRed: 0.45, green: 0.45, blue: 0.45, alpha: thumbAlpha))
+                ctx.fill(CGRect(x: width - 16, y: viewportHeight - thumbTop - 100, width: 10, height: 100))
+            }
+        }
+
+        let offsets = Array(stride(from: 0, through: 1100, by: 100))
+        for (index, y) in offsets.enumerated() {
+            stitcher.append(try frame(y, thumbAlpha: index > 0 ? 1 : 0))   // 스크롤 전엔 숨어 있다
+        }
+        for alpha in finalThumbAlphas {
+            stitcher.append(try frame(1100, thumbAlpha: alpha))
+        }
+
+        let stitched = try XCTUnwrap(stitcher.renderFinalImage())
+        XCTAssertEqual(stitched.height, 1100 + viewportHeight)
+        var thumbRows: [Int] = []
+        for y in 0..<stitched.height {
+            let c = try pixelColor(stitched, x: width - 11, y: y)
+            if c.r < 235 { thumbRows.append(y) }
+        }
+        return thumbRows
+    }
+
+    /// 겹침이 아주 좁은데 그 안이 페이지 다른 곳과 똑같은 블록뿐이면 엉뚱한 위치에 붙이지 않는다.
+    func testDoesNotLatchOntoRepeatedBlockWithTinyOverlap() throws {
+        let width = 320
+        let viewportHeight = 400
+        let block = 330..<400
+        let copyTo = 1500
+        let page = try makeDistinctivePage(width: width, height: 2000) { pixels in
+            let rowBytes = width * 4
+            for (i, y) in block.enumerated() {
+                let src = y * rowBytes
+                let dst = (copyTo + i) * rowBytes
+                pixels.replaceSubrange(dst..<(dst + rowBytes), with: pixels[src..<(src + rowBytes)])
+            }
+        }
+        let stitcher = ScrollCaptureStitcher()
+        XCTAssertEqual(stitcher.append(try XCTUnwrap(page.cropping(to: CGRect(x: 0, y: 0, width: width, height: viewportHeight)))),
+                       .initialized(width: width, height: viewportHeight))
+        // 이 프레임 맨 위 70줄 = 첫 화면 330~400줄과 똑같은 블록(겹침 70줄 = 17.5%)
+        let jumped = try XCTUnwrap(page.cropping(to: CGRect(x: 0, y: copyTo, width: width, height: viewportHeight)))
+        XCTAssertEqual(stitcher.append(jumped), .noMatch)
+        XCTAssertEqual(stitcher.totalHeight, viewportHeight)
+    }
+
     // MARK: - 테스트 페이지 생성 도우미
 
     /// 행마다 고유한 색상·가로 패턴이 들어간 가상 웹페이지 이미지를 생성한다.
-    private func makeDistinctivePage(width: Int, height: Int) throws -> CGImage {
+    private func makeDistinctivePage(width: Int, height: Int,
+                                     modify: ((inout [UInt8]) -> Void)? = nil) throws -> CGImage {
         var pixels = [UInt8](repeating: 255, count: width * height * 4)
         for y in 0..<height {
             let band = y / 24
@@ -183,6 +295,39 @@ final class ScrollCaptureStitcherTests: XCTestCase {
                 pixels[offset + 3] = 255
             }
         }
+        modify?(&pixels)
+        return try makeImage(width: width, height: height, pixels: pixels)
+    }
+
+    /// 흰 바탕에 글자 줄처럼 짙은 가로 조각이 흩어진 페이지. 오른쪽 40px 은 비워 둔다(스크롤바 자리).
+    private func makeTextLikePage(width: Int, height: Int) throws -> CGImage {
+        var pixels = [UInt8](repeating: 255, count: width * height * 4)
+        var seed: UInt64 = 7
+        func next(_ n: Int) -> Int {
+            seed = seed &* 6364136223846793005 &+ 1442695040888963407
+            return Int((seed >> 33) % UInt64(n))
+        }
+        var y = 12
+        while y < height - 20 {
+            let lineHeight = 8 + next(6)
+            var x = 16 + next(20)
+            while x < width - 60 {
+                let w = 6 + next(22)
+                let shade = UInt8(30 + next(90))
+                for yy in y..<min(height, y + lineHeight) {
+                    for xx in x..<min(width - 40, x + w) {
+                        let o = (yy * width + xx) * 4
+                        pixels[o] = shade; pixels[o + 1] = shade; pixels[o + 2] = shade
+                    }
+                }
+                x += w + 4 + next(10)
+            }
+            y += lineHeight + 6 + next(14)
+        }
+        return try makeImage(width: width, height: height, pixels: pixels)
+    }
+
+    private func makeImage(width: Int, height: Int, pixels: [UInt8]) throws -> CGImage {
         let provider = try XCTUnwrap(CGDataProvider(data: Data(pixels) as CFData))
         return try XCTUnwrap(CGImage(width: width,
                                      height: height,
@@ -242,6 +387,37 @@ final class ScrollCaptureStitcherTests: XCTestCase {
         ctx.setFillColor(CGColor(srgbRed: 0.2, green: 0.2, blue: 0.2, alpha: 1))
         ctx.fill(CGRect(x: width - 9, y: viewportHeight - thumbY - 80, width: 7, height: 80))
         return try XCTUnwrap(ctx.makeImage())
+    }
+
+    /// 페이지를 잘라 프레임을 만들고, 그 위에 오버레이를 그린다(CGContext 좌하단 원점).
+    private func makeFrame(from page: CGImage, scrollY: Int, viewportHeight: Int,
+                           overlay: (CGContext) -> Void) throws -> CGImage {
+        let width = page.width
+        let cropped = try XCTUnwrap(page.cropping(to: CGRect(x: 0, y: scrollY, width: width, height: viewportHeight)))
+        let ctx = try XCTUnwrap(CGContext(data: nil,
+                                          width: width,
+                                          height: viewportHeight,
+                                          bitsPerComponent: 8,
+                                          bytesPerRow: 0,
+                                          space: CGColorSpaceCreateDeviceRGB(),
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        ctx.draw(cropped, in: CGRect(x: 0, y: 0, width: width, height: viewportHeight))
+        overlay(ctx)
+        return try XCTUnwrap(ctx.makeImage())
+    }
+
+    /// 결과와 원본 페이지에서 x 열의 색이 다른 줄 목록(연속 구간은 첫 줄만).
+    private func mismatchedRows(_ stitched: CGImage, _ page: CGImage, x: Int, rows: Range<Int>) throws -> [Int] {
+        var bad: [Int] = []
+        var previousBad = false
+        for y in rows {
+            let a = try pixelColor(stitched, x: x, y: y)
+            let b = try pixelColor(page, x: x, y: y)
+            let isBad = abs(a.r - b.r) > 3 || abs(a.g - b.g) > 3 || abs(a.b - b.b) > 3
+            if isBad && !previousBad { bad.append(y) }
+            previousBad = isBad
+        }
+        return bad
     }
 
     private func pixelColor(_ image: CGImage, x: Int, y: Int) throws -> (r: Int, g: Int, b: Int) {

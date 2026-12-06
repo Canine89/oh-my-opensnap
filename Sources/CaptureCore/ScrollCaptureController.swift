@@ -44,6 +44,10 @@ final class ScrollCaptureController: NSObject, SCStreamOutput, SCStreamDelegate 
                                                         qos: .userInitiated)
     nonisolated(unsafe) private var stitcher = ScrollCaptureStitcher()
     nonisolated(unsafe) private var activeSessionID = UUID()
+    /// 30fps 에서 매 프레임 미리보기를 다시 그리지 않도록 간격을 둔다(stitchQueue 전용).
+    nonisolated(unsafe) private var lastPreviewRenderTime: CFAbsoluteTime = 0
+    nonisolated(unsafe) private var previewIsStale = false
+    nonisolated(unsafe) private var previewCatchUpScheduled = false
 
     func start(display: SCDisplay,
                displayID: CGDirectDisplayID,
@@ -62,7 +66,8 @@ final class ScrollCaptureController: NSObject, SCStreamOutput, SCStreamDelegate 
         config.sourceRect = integral
         config.width = pixelW
         config.height = pixelH
-        config.minimumFrameInterval = CMTime(value: 1, timescale: 15)
+        // 프레임 사이 이동량이 작을수록 겹침이 넉넉해 빠른 스크롤에도 위치를 놓치지 않는다.
+        config.minimumFrameInterval = CMTime(value: 1, timescale: 30)
         config.pixelFormat = kCVPixelFormatType_32BGRA
         config.queueDepth = 3
         config.showsCursor = false
@@ -83,9 +88,13 @@ final class ScrollCaptureController: NSObject, SCStreamOutput, SCStreamDelegate 
         self.isAutoScrolling = false
         self.didPositionCursorForAutoScroll = false
 
+        // 브라우저 오버레이 스크롤바 폭(약 16pt)만큼 오른쪽 가장자리를 오버레이 검사 구간으로 쓴다.
+        let overlayEdgeWidth = Int((16 * scale).rounded())
         stitchQueue.sync {
             self.activeSessionID = nextSession
-            self.stitcher = ScrollCaptureStitcher()
+            self.stitcher = ScrollCaptureStitcher(overlayEdgeWidth: overlayEdgeWidth)
+            self.lastPreviewRenderTime = 0
+            self.previewIsStale = false
         }
 
         do {
@@ -299,12 +308,22 @@ final class ScrollCaptureController: NSObject, SCStreamOutput, SCStreamDelegate 
 
         let currentSession = activeSessionID
         let result = stitcher.append(frame)
-        let preview: CGImage?
+        // 30fps 로 들어오므로 미리보기는 0.12초 간격으로만 다시 그린다.
+        // 건너뛴 변화는 표시해 두었다가 다음 프레임(멈춘 뒤의 같은 화면 프레임 포함)에서 그린다.
         switch result {
         case .initialized, .appended, .reachedHeightLimit:
-            preview = stitcher.renderPreviewImage()
+            previewIsStale = true
         case .unchanged, .noMatch, .sizeMismatch:
-            preview = nil
+            break
+        }
+        var preview: CGImage?
+        let now = CFAbsoluteTimeGetCurrent()
+        if previewIsStale, now - lastPreviewRenderTime >= 0.12 {
+            preview = stitcher.renderPreviewImage()
+            lastPreviewRenderTime = now
+            previewIsStale = false
+        } else if previewIsStale {
+            schedulePreviewCatchUp(session: currentSession)
         }
         let width = stitcher.width
         let totalHeight = stitcher.totalHeight
@@ -312,6 +331,26 @@ final class ScrollCaptureController: NSObject, SCStreamOutput, SCStreamDelegate 
         Task { @MainActor [weak self] in
             guard let self, self.isActive, !self.isFinishing, self.sessionID == currentSession else { return }
             self.handleStitchResult(result, width: width, height: totalHeight, preview: preview)
+        }
+    }
+
+    /// 스크롤을 멈추면 화면이 그대로라 새 프레임이 오지 않을 수 있다. 밀린 미리보기를 잠시 뒤 한 번 그린다.
+    nonisolated private func schedulePreviewCatchUp(session: UUID) {
+        guard !previewCatchUpScheduled else { return }
+        previewCatchUpScheduled = true
+        stitchQueue.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+            guard let self else { return }
+            self.previewCatchUpScheduled = false
+            guard self.activeSessionID == session, self.previewIsStale,
+                  let preview = self.stitcher.renderPreviewImage()
+            else { return }
+            self.previewIsStale = false
+            self.lastPreviewRenderTime = CFAbsoluteTimeGetCurrent()
+            Task { @MainActor [weak self] in
+                guard let self, self.isActive, !self.isFinishing, self.sessionID == session else { return }
+                self.lastPreviewImage = preview
+                self.hud?.updatePreview(preview)
+            }
         }
     }
 
@@ -340,14 +379,14 @@ final class ScrollCaptureController: NSObject, SCStreamOutput, SCStreamDelegate 
         case .appended(_, let totalHeight):
             lastPixelWidth = width
             lastPixelHeight = totalHeight
-            lastPreviewImage = preview
+            if let preview { lastPreviewImage = preview }
             noMatchStreak = 0
             let hint = isAutoScrolling
                 ? loc("Auto scrolling… press Stop or Done anytime", "자동 스크롤 중… 언제든 중지하거나 완료할 수 있습니다")
                 : loc("Keep scrolling down · press Done when finished", "계속 아래로 스크롤 · 끝나면 완료를 누르세요")
             hud?.update(pixelWidth: width,
                         pixelHeight: totalHeight,
-                        preview: preview,
+                        preview: lastPreviewImage,
                         hint: hint,
                         isAutoScrolling: isAutoScrolling)
         case .reachedHeightLimit:
@@ -367,13 +406,16 @@ final class ScrollCaptureController: NSObject, SCStreamOutput, SCStreamDelegate 
                 hud?.update(pixelWidth: lastPixelWidth,
                             pixelHeight: lastPixelHeight,
                             preview: lastPreviewImage,
-                            hint: loc("Scroll a little more slowly to keep frames overlapping",
-                                      "프레임이 겹치도록 조금 더 천천히 스크롤하세요"),
+                            hint: loc("Lost track — scroll up a little, then down more slowly",
+                                      "너무 빨라 위치를 놓쳤어요 · 조금 위로 올렸다가 천천히 내려 주세요"),
                             isAutoScrolling: isAutoScrolling,
                             isWarning: true)
             }
         case .unchanged, .sizeMismatch:
-            break
+            if let preview {
+                lastPreviewImage = preview
+                hud?.updatePreview(preview)
+            }
         }
     }
 

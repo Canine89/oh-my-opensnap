@@ -90,6 +90,11 @@ final class ScrollCaptureHUD {
         autoScrollButton.title = isAutoScrolling ? loc("Stop Auto", "자동 중지") : loc("Auto Scroll", "자동 스크롤")
     }
 
+    func updatePreview(_ preview: CGImage) {
+        previewImageView.image = NSImage(cgImage: preview,
+                                         size: NSSize(width: preview.width, height: preview.height))
+    }
+
     func setFinishing() {
         finishButton.isEnabled = false
         autoScrollButton.isEnabled = false
