@@ -58,15 +58,17 @@ final class ScrollCaptureStitcher {
         let edgeMean: [Float]
         /// 그 바로 왼쪽 같은 폭 구간의 행별 평균 루마(배경 비교용).
         let innerMean: [Float]
+        /// 페이지의 주 배경 밝기(단색 배경이 없으면 nil).
+        let background: Float?
     }
 
     /// 화면 본문 높이 중 아래쪽 몇 %를 '아직 확정하지 않는 구간'으로 둘지.
     static let commitLagFraction: CGFloat = 0.25
     /// 매칭 오차 상한. 내용 있는 줄만 비교하고 가장 나쁜 20%를 버린 평균 루마 차이다.
-    /// 같은 화면을 정수 픽셀만큼 옮긴 프레임은 거의 0이고, 엉뚱한 위치는 대개 10을 넘는다.
-    static let maxAcceptedMAD: Float = 3.0
+    /// 같은 화면을 정수 픽셀만큼 옮긴 프레임은 거의 0~2이고, 엉뚱한 위치는 대개 10을 넘는다.
+    static let maxAcceptedMAD: Float = 4.5
     /// 내용 있는 줄로 볼 가로 대비 문턱.
-    static let texturedRowThreshold: Float = 1.5
+    static let texturedRowThreshold: Float = 1.2
     /// 매칭에 필요한 최소 겹침(본문 높이 대비). 한 번 놓친 뒤엔 더 넓게 겹쳐야 다시 잇는다.
     static let minOverlapFraction: CGFloat = 0.2
     static let resyncOverlapFraction: CGFloat = 0.4
@@ -189,12 +191,21 @@ final class ScrollCaptureStitcher {
             ranges.append((topStatic, frameHeight - bottomStatic))
         }
         var found: Int?
+        let minOverlapFraction = isLost ? Self.resyncOverlapFraction : Self.minOverlapFraction
         for range in ranges {
             found = Self.findScrollDelta(prev: prev, curr: curr,
                                          matchTop: range.top, matchBottom: range.bottom,
-                                         minOverlapFraction: isLost ? Self.resyncOverlapFraction : Self.minOverlapFraction,
+                                         minOverlapFraction: minOverlapFraction,
                                          preferred: lastDelta)
             if found != nil { break }
+        }
+        if found == nil {
+            for range in ranges {
+                found = Self.findScrollDelta2D(prev: prev, curr: curr,
+                                               matchTop: range.top, matchBottom: range.bottom,
+                                               minOverlapFraction: minOverlapFraction)
+                if found != nil { break }
+            }
         }
         guard let delta = found else {
             isLost = true
@@ -209,10 +220,13 @@ final class ScrollCaptureStitcher {
         }
 
         // 첫 스크롤이 확정되는 순간 고정 헤더/푸터 높이를 기록하고 첫 프레임을 확정분·꼬리·푸터로 나눈다.
+        // 단순 단색 여백은 고정 헤더/푸터로 오인하지 않고 실제 UI 구조가 있을 때만 분리한다.
         if !hasStitchedScroll {
+            let headerH = (topStatic >= 4 && Self.hasStructure(curr, topY: 0, height: topStatic)) ? topStatic : 0
+            let footerH = (bottomStatic >= 4 && Self.hasStructure(curr, topY: frameHeight - bottomStatic, height: bottomStatic)) ? bottomStatic : 0
             guard let firstImage = initialFullImage, startStitching(firstImage: firstImage,
-                                                                    headerHeight: topStatic,
-                                                                    footerHeight: bottomStatic >= 4 ? bottomStatic : 0)
+                                                                    headerHeight: headerH,
+                                                                    footerHeight: footerH)
             else { return .noMatch }
         }
 
@@ -648,7 +662,7 @@ final class ScrollCaptureStitcher {
 
         return FrameAnalysis(width: width, height: height, sampleCols: sampleCols, luma: luma,
                              rowMean: rowMean, rowTexture: rowTexture, informative: informative,
-                             edgeMean: edgeMean, innerMean: innerMean)
+                             edgeMean: edgeMean, innerMean: innerMean, background: background)
     }
 
     private static func lumaRows(of image: CGImage, columns: Int,
@@ -729,30 +743,46 @@ final class ScrollCaptureStitcher {
         return Float(sum) / Float(cols)
     }
 
+    /// 두 행에서 루마가 임계치(12) 이상 달라진 열 개수를 센다.
+    /// 넓은 흰 여백 문서에서 가는 글자 한 줄만 움직여도 평균 희석 없이 감지한다.
+    private static func rowChangedCols(_ a: FrameAnalysis, rowA: Int, _ b: FrameAnalysis, rowB: Int, threshold: Int = 12) -> Int {
+        let cols = a.sampleCols
+        let offsetA = rowA * cols
+        let offsetB = rowB * cols
+        var changed = 0
+        a.luma.withUnsafeBufferPointer { bufA in
+            b.luma.withUnsafeBufferPointer { bufB in
+                guard let pA = bufA.baseAddress, let pB = bufB.baseAddress else { return }
+                for c in 0..<cols {
+                    if abs(Int(pA[offsetA + c]) - Int(pB[offsetB + c])) >= threshold {
+                        changed += 1
+                    }
+                }
+            }
+        }
+        return changed
+    }
+
     private static func isVirtuallyUnchanged(_ prev: FrameAnalysis, _ curr: FrameAnalysis) -> Bool {
         let height = prev.height
-        let step = max(1, height / 120)
-        var totalDiff: Float = 0
+        let step = max(1, height / 180)
         var changedRows = 0
-        var sampled = 0
         var y = 0
         while y < height {
-            let diff = rowMAD(prev, rowA: y, curr, rowB: y)
-            totalDiff += diff
-            if diff >= 5.0 { changedRows += 1 }
-            sampled += 1
+            if rowChangedCols(prev, rowA: y, curr, rowB: y) >= 2 {
+                changedRows += 1
+                if changedRows >= 4 { return false }
+            }
             y += step
         }
-        guard sampled > 0 else { return true }
-        let avg = totalDiff / Float(sampled)
-        return avg < 1.2 && Float(changedRows) / Float(sampled) < 0.015
+        return true
     }
 
     private static func leadingStaticRows(_ prev: FrameAnalysis, _ curr: FrameAnalysis, maxRows: Int) -> Int {
         let limit = min(prev.height, maxRows)
         var y = 0
         while y < limit {
-            if rowMAD(prev, rowA: y, curr, rowB: y) > 2.4 { break }
+            if rowChangedCols(prev, rowA: y, curr, rowB: y) >= 2 { break }
             y += 1
         }
         return y
@@ -764,15 +794,84 @@ final class ScrollCaptureStitcher {
         var count = 0
         while count < limit {
             let y = height - 1 - count
-            if rowMAD(prev, rowA: y, curr, rowB: y) > 2.4 { break }
+            if rowChangedCols(prev, rowA: y, curr, rowB: y) >= 2 { break }
             count += 1
         }
         return count
     }
 
+    /// 해당 구간이 단순 단색 여백이 아니라 텍스트·테두리·배경 차이 등 실제 UI 구조(헤더/푸터)를 갖는지 판정한다.
+    private static func hasStructure(_ frame: FrameAnalysis, topY: Int, height: Int) -> Bool {
+        guard height >= 4, topY >= 0, topY + height <= frame.height else { return false }
+        var texturedRows = 0
+        var minMean: Float = 255
+        var maxMean: Float = 0
+        var meanSum: Float = 0
+        for y in topY..<(topY + height) {
+            if frame.rowTexture[y] >= Self.texturedRowThreshold { texturedRows += 1 }
+            let m = frame.rowMean[y]
+            if m < minMean { minMean = m }
+            if m > maxMean { maxMean = m }
+            meanSum += m
+        }
+        if texturedRows >= 3 { return true }
+        if maxMean - minMean >= 12 { return true }
+
+        let bandMean = meanSum / Float(height)
+        let adjacentY = topY > 0 ? max(0, topY - 8) : min(frame.height - 1, topY + height + 8)
+        return abs(bandMean - frame.rowMean[adjacentY]) >= 14
+    }
+
+    /// 화면에 고정된 사이드바·플로팅 위젯·팝업처럼 같은 화면 좌표에서 위아래 2px까지 불변이면서
+    /// 주변에 대비가 있거나 페이지 주 배경과 다른 색의 고정 UI 픽셀을 마스킹해 매칭 감점에서 제외한다.
+    private static func buildStaticOverlayMask(prev: FrameAnalysis,
+                                               curr: FrameAnalysis,
+                                               top: Int,
+                                               bottom: Int) -> [UInt8] {
+        let cols = prev.sampleCols
+        let rows = max(0, bottom - top)
+        var mask = [UInt8](repeating: 0, count: rows * cols)
+        guard rows >= 5, cols >= 3 else { return mask }
+        let bg = curr.background
+
+        prev.luma.withUnsafeBufferPointer { bufP in
+            curr.luma.withUnsafeBufferPointer { bufC in
+                mask.withUnsafeMutableBufferPointer { dst in
+                    guard let pP = bufP.baseAddress, let pC = bufC.baseAddress, let m = dst.baseAddress else { return }
+                    for r in 2..<(rows - 2) {
+                        let y = top + r
+                        let rowOff = y * cols
+                        let upOff = (y - 2) * cols
+                        let dnOff = (y + 2) * cols
+                        let dstOff = r * cols
+                        for c in 1..<(cols - 1) {
+                            let vc = Int(pC[rowOff + c])
+                            if abs(Int(pP[rowOff + c]) - vc) <= 3,
+                               abs(Int(pP[upOff + c]) - Int(pC[upOff + c])) <= 3,
+                               abs(Int(pP[dnOff + c]) - Int(pC[dnOff + c])) <= 3 {
+                                let nonBackground = bg.map { abs(Float(vc) - $0) >= 10 } ?? false
+                                if nonBackground {
+                                    m[dstOff + c] = 1
+                                    continue
+                                }
+                                let edgeHere = abs(vc - Int(pC[rowOff + c - 1]))
+                                let edgeUp = abs(Int(pC[upOff + c]) - Int(pC[upOff + c - 1]))
+                                let edgeDn = abs(Int(pC[dnOff + c]) - Int(pC[dnOff + c - 1]))
+                                if edgeHere >= 6 || edgeUp >= 6 || edgeDn >= 6 {
+                                    m[dstOff + c] = 1
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return mask
+    }
+
     /// 스크롤 이동량(px, 아래로 +, 위로 −)을 찾는다.
-    /// 1) 행 평균 루마의 세로 단면을 1px 단위로 전부 맞춰 보고 서로 떨어진 후보를 고른다.
-    /// 2) 후보 주변을 내용 있는 줄만으로 2D 비교(나쁜 20% 제외 평균)해 확정한다.
+    /// 1) 행 평균 루마 + 가로 대비(texture)의 세로 단면을 1px 단위로 전부 맞춰 보고 서로 떨어진 후보를 고른다.
+    /// 2) 후보 주변을 내용 있는 줄 + 정적 오버레이 마스크 제외 2D 비교(나쁜 20% 제외 평균)해 확정한다.
     /// 오차가 크거나, 거의 같은 오차의 다른 위치가 있으면(애매) `nil`.
     private static func findScrollDelta(prev: FrameAnalysis,
                                         curr: FrameAnalysis,
@@ -787,25 +886,30 @@ final class ScrollCaptureStitcher {
         let maxDelta = matchHeight - minOverlap
         guard maxDelta > 0 else { return nil }
 
-        // 1) 세로 단면 전수 탐색
+        // 1) 세로 단면 전수 탐색 (행 평균 루마 + 가로 대비 결합 → 흰 문서 텍스트 패턴 구분력 강화)
         var profile: [(delta: Int, score: Float)] = []
         profile.reserveCapacity(2 * maxDelta + 1)
         prev.rowMean.withUnsafeBufferPointer { pm in
             curr.rowMean.withUnsafeBufferPointer { cm in
-                for d in -maxDelta...maxDelta {
-                    let overlap = matchHeight - abs(d)
-                    let pStart = matchTop + max(d, 0)
-                    let cStart = matchTop + max(-d, 0)
-                    let step = max(1, overlap / 256)
-                    var sum: Float = 0
-                    var n = 0
-                    var k = 0
-                    while k < overlap {
-                        sum += abs(pm[pStart + k] - cm[cStart + k])
-                        n += 1
-                        k += step
+                prev.rowTexture.withUnsafeBufferPointer { pt in
+                    curr.rowTexture.withUnsafeBufferPointer { ct in
+                        for d in -maxDelta...maxDelta {
+                            let overlap = matchHeight - abs(d)
+                            let pStart = matchTop + max(d, 0)
+                            let cStart = matchTop + max(-d, 0)
+                            let step = max(1, overlap / 256)
+                            var sum: Float = 0
+                            var n = 0
+                            var k = 0
+                            while k < overlap {
+                                sum += abs(pm[pStart + k] - cm[cStart + k])
+                                    + abs(pt[pStart + k] - ct[cStart + k]) * 2.0
+                                n += 1
+                                k += step
+                            }
+                            profile.append((d, sum / Float(max(1, n))))
+                        }
                     }
-                    profile.append((d, sum / Float(max(1, n))))
                 }
             }
         }
@@ -819,18 +923,17 @@ final class ScrollCaptureStitcher {
             }
         }
 
-        // 2) 내용 있는 줄만으로 정밀 비교
+        // 2) 내용 있는 줄 + 정적 오버레이 제외 정밀 비교
+        let staticMask = buildStaticOverlayMask(prev: prev, curr: curr, top: matchTop, bottom: matchBottom)
         let textured = (matchTop..<matchBottom).filter { curr.informative[$0] }
-        // 후보 주변 ±2px 중 정확한 위치는 줄을 버리지 않은 전체 평균으로 고른다
-        // (나쁜 줄을 버린 평균은 1~2px 어긋남의 경계 줄까지 버려 위치를 흐린다).
-        // 믿을지 말지는 나쁜 20%를 버린 평균으로 판단한다.
         var refined: [(delta: Int, mad: Float)] = []
         var evaluated = Set<Int>()
         for seed in seeds {
             var best: (delta: Int, mad: Float, full: Float) = (seed, .greatestFiniteMagnitude, .greatestFiniteMagnitude)
             for d in max(-maxDelta, seed - 2)...min(maxDelta, seed + 2) where evaluated.insert(d).inserted {
                 let m = texturedMAD(prev: prev, curr: curr, delta: d,
-                                    matchTop: matchTop, matchHeight: matchHeight, textured: textured)
+                                    matchTop: matchTop, matchHeight: matchHeight,
+                                    textured: textured, staticMask: staticMask, maskTop: matchTop)
                 if m.full < best.full || (m.full == best.full && m.trimmed < best.mad) {
                     best = (d, m.trimmed, m.full)
                 }
@@ -840,12 +943,14 @@ final class ScrollCaptureStitcher {
         refined.sort { $0.mad < $1.mad }
         guard var chosen = refined.first, chosen.mad <= maxAcceptedMAD else { return nil }
 
-        // 다른 위치도 비슷한 오차라면 애매한 매칭이다(반복 레이아웃·빈 화면).
+        // 다른 위치도 거의 같은 오차라면 애매한 매칭이다(반복 레이아웃·빈 화면).
+        // 단, 흰 배경 문서에서 오답의 MAD가 자연스럽게 3~5 정도로 낮을 수 있으므로
+        // 정답과 실제로 근접한 rival만 애매함으로 판단한다.
         if let rival = refined.dropFirst().first(where: { abs($0.delta - chosen.delta) > 3 }),
-           rival.mad < max(chosen.mad * 3, chosen.mad + 3) {
+           rival.mad <= maxAcceptedMAD * 1.25,
+           rival.mad < max(chosen.mad * 1.8, chosen.mad + 1.4) {
             let nearlyExact: Float = 0.5
             guard chosen.mad < nearlyExact, rival.mad < nearlyExact else { return nil }
-            // 둘 다 사실상 완전 일치 → 직전 이동량에 가까운 쪽을 고른다.
             let tied = refined.filter { $0.mad < nearlyExact }
             chosen = tied.min { abs($0.delta - preferred) < abs($1.delta - preferred) } ?? chosen
         }
@@ -859,15 +964,177 @@ final class ScrollCaptureStitcher {
         return chosen.delta
     }
 
+    /// 1D 세로 단면이 고정 사이드바·플로팅 위젯·팝업에 가려 실패할 때 쓰는 2D 폴백 탐색.
+    /// 정적 오버레이 마스크를 제외한 움직이는 본문 픽셀의 Zero-Mean NCC + 에지 일치율로 이동량을 찾는다.
+    private static func findScrollDelta2D(prev: FrameAnalysis,
+                                          curr: FrameAnalysis,
+                                          matchTop: Int,
+                                          matchBottom: Int,
+                                          minOverlapFraction: CGFloat) -> Int? {
+        let matchHeight = matchBottom - matchTop
+        guard matchHeight >= 48 else { return nil }
+
+        let minOverlap = max(32, Int(CGFloat(matchHeight) * minOverlapFraction))
+        let maxDelta = matchHeight - minOverlap
+        guard maxDelta >= 2 else { return nil }
+
+        let staticMask = buildStaticOverlayMask(prev: prev, curr: curr, top: matchTop, bottom: matchBottom)
+        let coarseStep = max(1, min(6, matchHeight / 140))
+        var candidates: [(delta: Int, score: Float)] = []
+        candidates.reserveCapacity((maxDelta / coarseStep) * 2 + 4)
+
+        // 아래로(+)와 위로(-) 양방향 탐색
+        var d = -maxDelta
+        while d <= maxDelta {
+            if abs(d) >= 2 {
+                let overlap = matchHeight - abs(d)
+                let pStart = matchTop + max(d, 0)
+                let cStart = matchTop + max(-d, 0)
+                let rowStep = max(1, overlap / 48)
+                if let m = evaluateOverlap2D(prev: prev, prevStart: pStart, curr: curr, currStart: cStart,
+                                             overlap: overlap, rowStep: rowStep,
+                                             staticMask: staticMask, maskTop: matchTop) {
+                    let score = (1.0 - m.edgeInlierRatio) * 100.0 + m.activeMAD + (1.0 - m.ncc) * 80.0
+                    candidates.append((d, score))
+                }
+            }
+            d += coarseStep
+        }
+
+        guard !candidates.isEmpty else { return nil }
+        candidates.sort { $0.score < $1.score }
+
+        var seeds: [Int] = []
+        for candidate in candidates {
+            if seeds.allSatisfy({ abs($0 - candidate.delta) >= coarseStep * 2 }) {
+                seeds.append(candidate.delta)
+                if seeds.count == 5 { break }
+            }
+        }
+
+        var bestDelta: Int?
+        var bestMetrics: (ncc: Float, activeMAD: Float, fullMAD: Float, edgeInlierRatio: Float)?
+        var bestScore: Float = .greatestFiniteMagnitude
+        var evaluated = Set<Int>()
+
+        for seed in seeds {
+            let low = max(-maxDelta, seed - coarseStep)
+            let high = min(maxDelta, seed + coarseStep)
+            for cand in low...high where abs(cand) >= 2 && evaluated.insert(cand).inserted {
+                let overlap = matchHeight - abs(cand)
+                let pStart = matchTop + max(cand, 0)
+                let cStart = matchTop + max(-cand, 0)
+                let rowStep = max(1, overlap / 120)
+                guard let m = evaluateOverlap2D(prev: prev, prevStart: pStart, curr: curr, currStart: cStart,
+                                                overlap: overlap, rowStep: rowStep,
+                                                staticMask: staticMask, maskTop: matchTop) else { continue }
+                let score = (1.0 - m.edgeInlierRatio) * 100.0 + m.activeMAD + (1.0 - m.ncc) * 80.0
+                if score < bestScore {
+                    bestScore = score
+                    bestDelta = cand
+                    bestMetrics = m
+                }
+            }
+        }
+
+        guard let delta = bestDelta, let m = bestMetrics else { return nil }
+        let strongEdge = m.ncc >= 0.85 && m.edgeInlierRatio >= 0.78 && m.activeMAD <= 16.0
+        let robustOverlay = m.edgeInlierRatio >= 0.84 && m.activeMAD <= 12.0 && m.ncc >= 0.65 && m.fullMAD <= 10.0
+        guard strongEdge || robustOverlay else { return nil }
+        return delta
+    }
+
+    private static func evaluateOverlap2D(prev: FrameAnalysis,
+                                          prevStart: Int,
+                                          curr: FrameAnalysis,
+                                          currStart: Int,
+                                          overlap: Int,
+                                          rowStep: Int,
+                                          staticMask: [UInt8],
+                                          maskTop: Int) -> (ncc: Float, activeMAD: Float, fullMAD: Float, edgeInlierRatio: Float)? {
+        let cols = prev.sampleCols
+        let maskRows = staticMask.count / max(1, cols)
+        var count: Double = 0
+        var sumP: Double = 0
+        var sumC: Double = 0
+        var sumPP: Double = 0
+        var sumCC: Double = 0
+        var sumPC: Double = 0
+        var fullDiffSum = 0
+        var activeTruncDiffSum = 0
+        var activeCount = 0
+        var edgeInliers = 0
+
+        prev.luma.withUnsafeBufferPointer { bufP in
+            curr.luma.withUnsafeBufferPointer { bufC in
+                staticMask.withUnsafeBufferPointer { mBuf in
+                    guard let pP = bufP.baseAddress, let pC = bufC.baseAddress else { return }
+                    let mPtr = mBuf.baseAddress
+                    var offset = 0
+                    while offset < overlap {
+                        let yP = prevStart + offset
+                        let yC = currStart + offset
+                        let rowP = yP * cols
+                        let rowC = yC * cols
+                        let mRowP = yP - maskTop
+                        let mRowC = yC - maskTop
+                        let hasMaskP = mPtr != nil && mRowP >= 0 && mRowP < maskRows
+                        let hasMaskC = mPtr != nil && mRowC >= 0 && mRowC < maskRows
+
+                        for c in 1..<cols {
+                            if (hasMaskP && mPtr![mRowP * cols + c] != 0)
+                                || (hasMaskC && mPtr![mRowC * cols + c] != 0) {
+                                continue
+                            }
+                            let vp = Int(pP[rowP + c])
+                            let vc = Int(pC[rowC + c])
+                            let diff = abs(vp - vc)
+                            fullDiffSum += diff
+
+                            let edgeP = abs(vp - Int(pP[rowP + c - 1]))
+                            let edgeC = abs(vc - Int(pC[rowC + c - 1]))
+                            if edgeP >= 6 || edgeC >= 6 {
+                                activeTruncDiffSum += min(diff, 36)
+                                activeCount += 1
+                                if diff <= 14 { edgeInliers += 1 }
+                            }
+
+                            let dp = Double(vp)
+                            let dc = Double(vc)
+                            sumP += dp; sumC += dc
+                            sumPP += dp * dp; sumCC += dc * dc; sumPC += dp * dc
+                            count += 1
+                        }
+                        offset += rowStep
+                    }
+                }
+            }
+        }
+
+        guard count >= Double(cols * 4) else { return nil }
+        let meanP = sumP / count
+        let meanC = sumC / count
+        let varP = max(0, sumPP - count * meanP * meanP)
+        let varC = max(0, sumCC - count * meanC * meanC)
+        let denom = sqrt(varP * varC)
+        guard denom >= count * 1.5 else { return nil }
+
+        let cov = sumPC - count * meanP * meanC
+        let ncc = Float(max(-1.0, min(1.0, cov / denom)))
+        let fullMAD = Float(Double(fullDiffSum) / count)
+        let activeMAD = activeCount >= 16 ? Float(activeTruncDiffSum) / Float(activeCount) : fullMAD
+        let edgeInlierRatio = activeCount >= 16 ? Float(edgeInliers) / Float(activeCount) : (fullMAD <= 6 ? 0.9 : 0.0)
+        return (ncc, activeMAD, fullMAD, edgeInlierRatio)
+    }
+
     /// 겹친 구간에서 현재 프레임의 '내용 있는 줄'만 골라 이전 프레임의 대응 줄과 비교한다.
-    /// 오버레이·애니메이션이 일부 줄을 가려도 흔들리지 않도록 가장 나쁜 20%를 버린 평균을 쓴다.
-    /// 비교할 줄이 너무 적으면 판단 불가(무한대). `full` 은 줄을 버리지 않은 평균.
+    /// 정적 오버레이 마스크 픽셀은 제외하고, 일부 동적 변화에 흔들리지 않도록 가장 나쁜 20%를 버린 평균을 쓴다.
     private static func texturedMAD(prev: FrameAnalysis, curr: FrameAnalysis, delta d: Int,
-                                    matchTop: Int, matchHeight: Int, textured: [Int]) -> (trimmed: Float, full: Float) {
+                                    matchTop: Int, matchHeight: Int, textured: [Int],
+                                    staticMask: [UInt8], maskTop: Int) -> (trimmed: Float, full: Float) {
         let overlap = matchHeight - abs(d)
         let cStart = matchTop + max(-d, 0)
         let cEnd = cStart + overlap
-        // textured 는 정렬돼 있으므로 범위를 이분 탐색으로 자른다.
         var lo = 0, hi = textured.count
         while lo < hi { let mid = (lo + hi) / 2; if textured[mid] < cStart { lo = mid + 1 } else { hi = mid } }
         let first = lo
@@ -883,7 +1150,7 @@ final class ScrollCaptureStitcher {
         var i = first
         while i < first + count {
             let y = textured[i]
-            diffs.append(rowMAD(prev, rowA: y + d, curr, rowB: y))
+            diffs.append(maskedRowMAD(prev, rowA: y + d, curr, rowB: y, staticMask: staticMask, maskTop: maskTop))
             i += stride
         }
         let full = diffs.reduce(0, +) / Float(diffs.count)
@@ -894,24 +1161,61 @@ final class ScrollCaptureStitcher {
         return (sum / Float(keep), full)
     }
 
+    private static func maskedRowMAD(_ a: FrameAnalysis, rowA: Int, _ b: FrameAnalysis, rowB: Int,
+                                     staticMask: [UInt8], maskTop: Int) -> Float {
+        let cols = a.sampleCols
+        let maskRows = staticMask.count / max(1, cols)
+        let offsetA = rowA * cols
+        let offsetB = rowB * cols
+        let mRowA = rowA - maskTop
+        let mRowB = rowB - maskTop
+        let hasMaskA = mRowA >= 0 && mRowA < maskRows
+        let hasMaskB = mRowB >= 0 && mRowB < maskRows
+        var sum = 0
+        var used = 0
+        a.luma.withUnsafeBufferPointer { bufA in
+            b.luma.withUnsafeBufferPointer { bufB in
+                staticMask.withUnsafeBufferPointer { mBuf in
+                    guard let pA = bufA.baseAddress, let pB = bufB.baseAddress else { return }
+                    let mPtr = mBuf.baseAddress
+                    for c in 0..<cols {
+                        if let mPtr,
+                           ((hasMaskA && mPtr[mRowA * cols + c] != 0) || (hasMaskB && mPtr[mRowB * cols + c] != 0)) {
+                            continue
+                        }
+                        sum += abs(Int(pA[offsetA + c]) - Int(pB[offsetB + c]))
+                        used += 1
+                    }
+                }
+            }
+        }
+        guard used >= max(8, cols / 4) else {
+            return rowMAD(a, rowA: rowA, b, rowB: rowB)
+        }
+        return Float(sum) / Float(used)
+    }
+
     /// 겹친 구간 안에 실제로 구분 가능한 세로 콘텐츠가 있는지 확인한다(완전 단색 구간 오탐 방지).
     private static func hasSufficientVerticalContrast(_ frame: FrameAnalysis, start: Int, length: Int) -> Bool {
         guard length >= 8 else { return false }
-        let step = max(1, length / 48)
+        let step = max(1, length / 64)
         let cols = frame.sampleCols
         var maxRowDelta: Float = 0
+        var maxTexture: Float = 0
         var prevY = start
         var y = start + step
         while y < start + length {
+            if frame.rowTexture[y] > maxTexture { maxTexture = frame.rowTexture[y] }
             let meanDiff = abs(frame.rowMean[y] - frame.rowMean[prevY])
-            if meanDiff >= 2.0 { return true }
+            if meanDiff >= 1.5 { return true }
+            if rowChangedCols(frame, rowA: prevY, frame, rowB: y) >= 3 { return true }
             let mad = rowMAD(frame, rowA: prevY, frame, rowB: y)
             if mad > maxRowDelta { maxRowDelta = mad }
-            if maxRowDelta >= 3.5 { return true }
+            if maxRowDelta >= 3.0 { return true }
             prevY = y
             y += step
         }
-        // 행 평균은 비슷해도 가로로 대비가 있으면(세로 줄무늬/텍스트) cols 내 편차로 확인한다.
+        if maxTexture >= Self.texturedRowThreshold && maxRowDelta >= 1.0 { return true }
         let midRow = (start + length / 2) * cols
         var minL: UInt8 = 255
         var maxL: UInt8 = 0

@@ -271,6 +271,82 @@ final class ScrollCaptureStitcherTests: XCTestCase {
         XCTAssertEqual(stitcher.totalHeight, viewportHeight)
     }
 
+    /// 좌우 65%가 순백색 여백인 넓은 문서 페이지에서도 여백을 고정 헤더/푸터로 오인하지 않고 정확히 이어 붙인다.
+    func testStitchesWideWhiteMarginDocumentWithoutDroppingText() throws {
+        let width = 800
+        let viewportHeight = 420
+        let totalHeight = 1260
+        let centerColumn = try makeTextLikePage(width: 280, height: totalHeight)
+        let ctx = try XCTUnwrap(CGContext(data: nil,
+                                          width: width,
+                                          height: totalHeight,
+                                          bitsPerComponent: 8,
+                                          bytesPerRow: 0,
+                                          space: CGColorSpaceCreateDeviceRGB(),
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        ctx.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
+        ctx.fill(CGRect(x: 0, y: 0, width: width, height: totalHeight))
+        ctx.draw(centerColumn, in: CGRect(x: (width - 280) / 2, y: 0, width: 280, height: totalHeight))
+        let page = try XCTUnwrap(ctx.makeImage())
+
+        let stitcher = ScrollCaptureStitcher()
+        let offsets = [0, 140, 280, 420, 560, 700, 840]
+        for (idx, y) in offsets.enumerated() {
+            let frame = try XCTUnwrap(page.cropping(to: CGRect(x: 0, y: y, width: width, height: viewportHeight)))
+            let result = stitcher.append(frame)
+            if idx == 0 {
+                XCTAssertEqual(result, .initialized(width: width, height: viewportHeight))
+            } else {
+                guard case .appended(let delta, _) = result else {
+                    XCTFail("넓은 흰 여백 문서 프레임 \(idx) 이어붙이기 실패: \(result)")
+                    return
+                }
+                XCTAssertEqual(delta, 140, accuracy: 1)
+            }
+        }
+        XCTAssertEqual(stitcher.detectedHeaderHeight, 0, "단순 흰 여백을 고정 헤더로 오인하면 안 된다")
+        XCTAssertEqual(stitcher.detectedFooterHeight, 0, "단순 흰 여백을 고정 푸터로 오인하면 안 된다")
+        let stitched = try XCTUnwrap(stitcher.renderFinalImage())
+        XCTAssertEqual(stitched.height, totalHeight, accuracy: 2)
+        let bad = try mismatchedRows(stitched, page, x: width / 2, rows: 0..<stitched.height)
+        XCTAssertEqual(bad, [])
+    }
+
+    /// 본문 위에 고정 플로팅 위젯·사이드바가 떠 있어도 2D 정적 마스크 매칭으로 정확히 이어 붙인다.
+    func testStitchesPageWithFloatingStaticWidgetOverlay() throws {
+        let width = 480
+        let viewportHeight = 420
+        let totalHeight = 1120
+        let page = try makeTextLikePage(width: width, height: totalHeight)
+
+        let stitcher = ScrollCaptureStitcher()
+        let offsets = [0, 140, 280, 420, 560, 700]
+        for (idx, y) in offsets.enumerated() {
+            let frame = try makeFrame(from: page, scrollY: y, viewportHeight: viewportHeight) { ctx in
+                // 우측 중앙 고정 플로팅 카드(CGContext 좌하단 원점)
+                ctx.setFillColor(CGColor(srgbRed: 0.16, green: 0.18, blue: 0.22, alpha: 1))
+                ctx.fill(CGRect(x: width - 170, y: 120, width: 140, height: 180))
+                ctx.setFillColor(CGColor(srgbRed: 0.92, green: 0.94, blue: 0.96, alpha: 1))
+                ctx.fill(CGRect(x: width - 154, y: 240, width: 108, height: 24))
+            }
+            let result = stitcher.append(frame)
+            if idx == 0 {
+                XCTAssertEqual(result, .initialized(width: width, height: viewportHeight))
+            } else {
+                guard case .appended(let delta, _) = result else {
+                    XCTFail("플로팅 위젯 포함 프레임 \(idx) 매칭 실패: \(result)")
+                    return
+                }
+                XCTAssertEqual(delta, 140, accuracy: 1)
+            }
+        }
+        let stitched = try XCTUnwrap(stitcher.renderFinalImage())
+        XCTAssertEqual(stitched.height, totalHeight, accuracy: 2)
+        // 플로팅 위젯이 없는 왼쪽 본문 열은 전 구간 원본과 일치해야 한다.
+        let bad = try mismatchedRows(stitched, page, x: 100, rows: 0..<stitched.height)
+        XCTAssertEqual(bad, [])
+    }
+
     // MARK: - 테스트 페이지 생성 도우미
 
     /// 행마다 고유한 색상·가로 패턴이 들어간 가상 웹페이지 이미지를 생성한다.

@@ -392,6 +392,7 @@ final class OverlayController {
         let excluded = overlayWindows
         let snapshot = snapshots[displayID]
         let anchor = screenRect(for: viewRect, in: overlayWindow)
+        let targetPID = targetApplicationPID(for: viewRect, displayID: displayID)
         teardown()
         presentChoice(anchor: anchor,
                       context: .area(viewRect, scale: scale),
@@ -407,7 +408,8 @@ final class OverlayController {
                                                    scale: scale,
                                                    display: display,
                                                    displayID: displayID,
-                                                   excluding: excluded)
+                                                   excluding: excluded,
+                                                   targetAppPID: targetPID)
                       },
                       videoAction: { [weak self] in
                           self?.startVideo(viewRect: viewRect,
@@ -457,13 +459,16 @@ final class OverlayController {
                                        guard let self, self.active, self.generation == session else { return }
                                        self.choiceHUD = nil
                                        guard let rect = view?.currentSelection else { self.cancel(); return }
+                                       let targetPID = view?.currentWindowSelection?.window.owningApplication?.processID
+                                           ?? self.targetApplicationPID(for: rect, displayID: displayID)
                                        let excluded = self.overlayWindows
                                        self.teardown()
                                        self.startScrollCapture(viewRect: rect,
                                                                scale: scale,
                                                                display: display,
                                                                displayID: displayID,
-                                                               excluding: excluded)
+                                                               excluding: excluded,
+                                                               targetAppPID: targetPID)
                                    },
                                    onVideo: { [weak self, weak view] in
                                        guard let self, self.active, self.generation == session else { return }
@@ -493,6 +498,7 @@ final class OverlayController {
         let excluded = overlayWindows
         let snapshot = snapshots[windowSelection.displayID]
         let anchor = screenRect(for: windowSelection.rect, in: overlayWindow)
+        let targetPID = windowSelection.window.owningApplication?.processID
         teardown()
         presentChoice(anchor: anchor,
                       context: .window(windowSelection, scale: scale),
@@ -504,7 +510,8 @@ final class OverlayController {
                                                    scale: scale,
                                                    display: display,
                                                    displayID: displayID,
-                                                   excluding: excluded)
+                                                   excluding: excluded,
+                                                   targetAppPID: targetPID)
                       },
                       videoAction: { [weak self] in
                           self?.startVideo(viewRect: windowSelection.rect,
@@ -576,18 +583,26 @@ final class OverlayController {
         }
     }
 
+    private func targetApplicationPID(for viewRect: CGRect, displayID: CGDirectDisplayID) -> pid_t? {
+        let bounds = CGDisplayBounds(displayID)
+        let center = CGPoint(x: bounds.minX + viewRect.midX, y: bounds.minY + viewRect.midY)
+        return hitTester?.window(at: center)?.scWindow.owningApplication?.processID
+    }
+
     private func startScrollCapture(viewRect: CGRect,
                                     scale: CGFloat,
                                     display: SCDisplay,
                                     displayID: CGDirectDisplayID,
-                                    excluding excluded: [SCWindow]) {
+                                    excluding excluded: [SCWindow],
+                                    targetAppPID: pid_t?) {
         performCapture {
             do {
                 try await ScrollCaptureController.shared.start(display: display,
                                                                displayID: displayID,
                                                                rect: viewRect,
                                                                scale: scale,
-                                                               excluding: excluded)
+                                                               excluding: excluded,
+                                                               targetAppPID: targetAppPID)
             } catch {
                 OperationErrorPresenter.show(error, action: loc("Could not start scroll capture", "스크롤 캡처를 시작하지 못했습니다"))
                 await MainActor.run { LibraryWindowController.shared.restoreAfterCapture() }

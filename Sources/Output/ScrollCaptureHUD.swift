@@ -20,6 +20,9 @@ final class ScrollCaptureHUD {
     private var onFinish: (() -> Void)?
     private var onCancel: (() -> Void)?
 
+    /// 자동 스크롤 커서 배치가 HUD 위를 피할 수 있도록 현재 패널의 AppKit 화면 프레임을 노출한다.
+    var frameInScreen: CGRect { panel.frame }
+
     private static let panelWidth: CGFloat = 292
     private static let previewHeight: CGFloat = 216
 
