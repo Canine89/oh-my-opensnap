@@ -139,6 +139,35 @@ final class OverlayView: NSView {
     private let hintFade: TimeInterval = 0.5
     private var appIconCache: [pid_t: NSImage] = [:]
 
+    // 반복 드로잉 시 폰트·속성 딕셔너리 재할당을 피하기 위한 캐시.
+    private lazy var labelSemibold11: [NSAttributedString.Key: Any] = overlayLabelAttributes(weight: .semibold, size: 11)
+    private lazy var labelCoord11: [NSAttributedString.Key: Any] = {
+        var attrs = overlayLabelAttributes(weight: .medium, size: 11)
+        attrs[.foregroundColor] = NSColor.white.withAlphaComponent(0.7)
+        return attrs
+    }()
+    private lazy var hintFont12 = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+
+    /// 세션 종료 시 스냅샷·클로저·캐시 참조를 끊어 윈도우와 비트맵이 즉시 해제되게 한다.
+    func resetForTeardown() {
+        onFinish = nil
+        onCancel = nil
+        onWindowCapture = nil
+        onAdjustingStarted = nil
+        onSelectionActivity = nil
+        onSelectionChanged = nil
+        onBecomeActiveDisplay = nil
+        frozenImage = nil
+        provider = nil
+        hitTester = nil
+        clearHoveredWindow()
+        windowSelection = nil
+        previousWindowSelection = nil
+        hoverCaches.removeAll()
+        pendingAccessibilityWindowIDs.removeAll()
+        appIconCache.removeAll()
+    }
+
     // 루페 렌더 상태
     private let loupeRadius = 22                 // 한 변 45px 소스 영역
     private let loupeSize: CGFloat = 184
@@ -935,9 +964,11 @@ final class OverlayView: NSView {
         if let region = sampled {
             ctx.saveGState()
             bg.addClip()
-            // flipped 뷰에서 CGContext.draw는 상하 반전되므로, flip을 처리해 주는 NSImage로 그린다.
-            NSGraphicsContext.current?.imageInterpolation = .none   // nearest-neighbor → 픽셀 격자 보임
-            NSImage(cgImage: region.image, size: frame.size).draw(in: frame)
+            // flipped 뷰에서 CGContext.draw는 상하 반전되므로 대상 사각형만 뒤집어 NSImage 임시 생성을 피한다.
+            ctx.interpolationQuality = .none
+            ctx.translateBy(x: 0, y: frame.minY + frame.maxY)
+            ctx.scaleBy(x: 1, y: -1)
+            ctx.draw(region.image, in: frame)
             ctx.restoreGState()
             lastColor = region.centerColor
         }
@@ -991,9 +1022,8 @@ final class OverlayView: NSView {
     private func readoutLayout(hex: String, coordinates: String, below frame: CGRect) -> ReadoutLayout {
         let hexText = hex as NSString
         let coordText = coordinates as NSString
-        let hexAttributes = overlayLabelAttributes(weight: .semibold)
-        var coordAttributes = overlayLabelAttributes(weight: .medium)
-        coordAttributes[.foregroundColor] = NSColor.white.withAlphaComponent(0.7)
+        let hexAttributes = labelSemibold11
+        let coordAttributes = labelCoord11
         let hexSize = hexText.size(withAttributes: hexAttributes)
         let coordSize = coordText.size(withAttributes: coordAttributes)
         let size = LoupeLayout.readoutSize(hexText: hexSize, coordinateText: coordSize)
@@ -1039,7 +1069,7 @@ final class OverlayView: NSView {
         let widthPx = Int((sel.width * scale).rounded())
         let heightPx = Int((sel.height * scale).rounded())
         let text = "\(widthPx) x \(heightPx)" as NSString
-        let attributes = overlayLabelAttributes(weight: .semibold)
+        let attributes = labelSemibold11
         let textSize = text.size(withAttributes: attributes)
         let padding: CGFloat = 5
         var pill = CGRect(x: sel.minX,
@@ -1075,7 +1105,7 @@ final class OverlayView: NSView {
         let zone = isFullWindow ? loc("Entire window", "창 전체") : loc("Content", "본문")
         let appName = hoveredWindow?.owningApplication?.applicationName ?? ""
         let text = (appName.isEmpty ? zone : "\(appName) · \(zone)") as NSString
-        let attributes = overlayLabelAttributes(weight: .semibold, size: 11)
+        let attributes = labelSemibold11
         let textSize = text.size(withAttributes: attributes)
 
         let icon = appIcon(for: hoveredWindow)
@@ -1125,8 +1155,10 @@ final class OverlayView: NSView {
         }
 
         let text = (selectionLocked ? adjustingHint : idleHint) as NSString
-        var attributes = overlayLabelAttributes(weight: .medium, size: 12)
-        attributes[.foregroundColor] = NSColor.white.withAlphaComponent(alpha)
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: hintFont12,
+            .foregroundColor: NSColor.white.withAlphaComponent(alpha)
+        ]
         let textSize = text.size(withAttributes: attributes)
         let padX: CGFloat = 14, padY: CGFloat = 8
         let pill = CGRect(x: (bounds.width - textSize.width) / 2 - padX,

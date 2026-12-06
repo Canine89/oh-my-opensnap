@@ -31,7 +31,8 @@ final class RecordingRegionOverlay {
     }
 
     func dismiss() {
-        panel.orderOut(nil)
+        panel.contentView = nil
+        panel.close()
     }
 }
 

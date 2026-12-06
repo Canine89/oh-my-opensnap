@@ -77,7 +77,8 @@ final class RecordingHUD {
     func dismiss() {
         timer?.invalidate()
         timer = nil
-        panel.orderOut(nil)
+        panel.contentView = nil
+        panel.close()
     }
 
     private func buildContent(size: NSSize) {

@@ -99,7 +99,8 @@ final class ThumbnailHUD {
         }, completionHandler: { [weak self] in
             guard let self else { return }
             Task { @MainActor in
-                self.panel.orderOut(nil)
+                self.panel.contentView = nil
+                self.panel.close()
                 ThumbnailHUD.liveHUDs.removeAll { $0 === self }
             }
         })

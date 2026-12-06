@@ -26,10 +26,24 @@ final class CaptureLibrary: @unchecked Sendable {
     private let writeBuffer = LibraryWriteBuffer()
     /// 바탕화면(TCC 보호) 디스크 I/O를 메인 런루프 밖에서 직렬 수행.
     private let ioQueue = DispatchQueue(label: "com.goldenrabbit.ohmyopensnap.library.io", qos: .userInitiated)
+    /// ioQueue 전용 파일명 포맷터(매 저장마다 DateFormatter를 새로 만들지 않는다).
+    private let fileNameFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd-HH-mm-ss"
+        return formatter
+    }()
+    private var memoryPressureSource: DispatchSourceMemoryPressure?
 
     private init() {
-        thumbnailCache.countLimit = 300
-        thumbnailCache.totalCostLimit = 64 * 1024 * 1024
+        thumbnailCache.countLimit = 200
+        thumbnailCache.totalCostLimit = 32 * 1024 * 1024
+        let source = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
+        source.setEventHandler { [weak self] in
+            self?.thumbnailCache.removeAllObjects()
+        }
+        source.resume()
+        memoryPressureSource = source
         // 디렉터리 생성 + 레거시 이관은 바탕화면 접근이라 백그라운드에서.
         let dir = directory
         ioQueue.async { [weak self] in
@@ -53,12 +67,9 @@ final class CaptureLibrary: @unchecked Sendable {
         }
     }
 
-    /// 파일명 타임스탬프 (yyyy-MM-dd-HH-mm-ss).
+    /// 파일명 타임스탬프 (yyyy-MM-dd-HH-mm-ss). (ioQueue에서 호출)
     private func fileName(for date: Date) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "yyyy-MM-dd-HH-mm-ss"
-        return formatter.string(from: date)
+        fileNameFormatter.string(from: date)
     }
 
     /// 충돌을 피한 PNG 대상 URL. (ioQueue에서 호출)
@@ -191,6 +202,11 @@ final class CaptureLibrary: @unchecked Sendable {
     /// 파일이 덮어써졌을 때 캐시된 썸네일을 버린다. (메인)
     func invalidateThumbnail(for url: URL) {
         thumbnailCache.removeObject(forKey: url as NSURL)
+    }
+
+    /// 라이브러리 창을 닫았을 때 대기 메모리 점유를 줄이기 위해 썸네일 캐시를 비운다. (메인)
+    func clearThumbnailCache() {
+        thumbnailCache.removeAllObjects()
     }
 
     /// 휴지통으로 이동(바탕화면 접근)도 백그라운드에서. 완료 후 메인에서 알림.
@@ -345,7 +361,8 @@ final class CaptureLibrary: @unchecked Sendable {
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageIfAbsent: true,
             kCGImageSourceThumbnailMaxPixelSize: maxPixel,
-            kCGImageSourceCreateThumbnailWithTransform: true
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true
         ]
         guard let cgThumb = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
         return NSImage(cgImage: cgThumb, size: NSSize(width: cgThumb.width, height: cgThumb.height))

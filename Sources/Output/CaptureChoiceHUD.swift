@@ -44,9 +44,9 @@ final class CaptureChoiceHUD {
     private static let minimumWidth: CGFloat = 352
 
     private let panel: CaptureChoicePanel
-    private let onImage: () -> Void
-    private let onVideo: () -> Void
-    private let onCancel: () -> Void
+    private var onImage: (() -> Void)?
+    private var onVideo: (() -> Void)?
+    private var onCancel: (() -> Void)?
     private var decided = false
     /// ⏎/R/취소 중 하나로 이미 결정했는지. 결정 후엔 취소로 뒤집지 않는다.
     var isDecided: Bool { decided }
@@ -148,11 +148,21 @@ final class CaptureChoiceHUD {
     }
 
     func dismiss() {
+        if let moveObserver {
+            NotificationCenter.default.removeObserver(moveObserver)
+            self.moveObserver = nil
+        }
+        onImage = nil
+        onVideo = nil
+        onCancel = nil
+        panel.onKey = nil
+        panel.onRightClick = nil
         panel.alphaValue = 0
         panel.hasShadow = false
         panel.contentView?.isHidden = true
         panel.displayIfNeeded()
-        panel.orderOut(nil)
+        panel.contentView = nil
+        panel.close()
     }
 
     /// 선택 영역이 조정되면 HUD를 새 영역 근처로 옮기고 크기 표시를 갱신한다.
@@ -311,22 +321,29 @@ final class CaptureChoiceHUD {
     @objc private func captureImage() {
         guard !decided else { return }
         decided = true
+        let action = onImage
         dismiss()
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.captureDismissalDelay) { [onImage] in onImage() }
+        if let action {
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.captureDismissalDelay) { action() }
+        }
     }
 
     @objc private func recordVideo() {
         guard !decided else { return }
         decided = true
+        let action = onVideo
         dismiss()
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.captureDismissalDelay) { [onVideo] in onVideo() }
+        if let action {
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.captureDismissalDelay) { action() }
+        }
     }
 
     @objc private func cancel() {
         guard !decided else { return }
         decided = true
+        let action = onCancel
         dismiss()
-        onCancel()
+        action?()
     }
 
     private static func visibleFrame(near anchor: CGRect) -> NSRect {

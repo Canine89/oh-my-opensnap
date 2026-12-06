@@ -5,6 +5,7 @@ import AppKit
 /// 멈춘 화면에서 영역을 고를 수 있게 한다. 딤·크로스헤어를 그리는 `captureView`는 그 위에 얹힌다.
 final class OverlayWindow: NSWindow {
     let captureView: OverlayView
+    private weak var frozenView: NSView?
 
     init(screen: NSScreen, frozenImage: CGImage? = nil) {
         captureView = OverlayView()
@@ -44,6 +45,7 @@ final class OverlayWindow: NSWindow {
             frozenView.layer?.contentsScale = screen.backingScaleFactor
             frozenView.layer?.magnificationFilter = .nearest
             container.addSubview(frozenView)
+            self.frozenView = frozenView
         }
 
         captureView.frame = container.bounds
@@ -53,6 +55,16 @@ final class OverlayWindow: NSWindow {
 
         contentView = container
         setFrame(screen.frame, display: true)
+    }
+
+    /// 세션 종료 시 스냅샷·뷰·클로저와 윈도우 백킹 스토어(IOSurface/CoreAnimation)를 즉시 해제한다.
+    func tearDown() {
+        ignoresMouseEvents = true
+        captureView.resetForTeardown()
+        frozenView?.layer?.contents = nil
+        frozenView = nil
+        contentView = nil
+        close()
     }
 
     override var canBecomeKey: Bool { true }

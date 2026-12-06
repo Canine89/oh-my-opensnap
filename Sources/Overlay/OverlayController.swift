@@ -146,13 +146,14 @@ final class OverlayController {
                                                overlayWindow: window)
                 }
             }
-            view.onWindowCapture = { [weak self] windowSelection in
+            view.onWindowCapture = { [weak self, weak window] windowSelection in
                 switch mode {
                 case .stillImage:
                     self?.finishWindowSelection(windowSelection)
                 case .video:
                     self?.finishVideo(viewRect: windowSelection.rect, scale: scale, display: scDisplay, displayID: displayID)
                 case .askAfterSelection:
+                    guard let window else { self?.cancel(); return }
                     self?.finishWindowWithChoice(windowSelection,
                                                  scale: scale,
                                                  display: scDisplay,
@@ -646,6 +647,8 @@ final class OverlayController {
 
     /// 세션 정리. 캡처 확정 시엔 즉시 내리고(캡처에 찍히면 안 됨), 취소 시엔 짧게 페이드아웃한다.
     private func teardown(fade: Bool = false) {
+        setupTask?.cancel()
+        setupTask = nil
         refreshTimer?.invalidate()
         refreshTimer = nil
         watchdog?.invalidate()
@@ -668,10 +671,12 @@ final class OverlayController {
                 context.duration = 0.14
                 closing.forEach { $0.animator().alphaValue = 0 }
             }, completionHandler: {
-                closing.forEach { $0.orderOut(nil) }
+                MainActor.assumeIsolated {
+                    closing.forEach { $0.tearDown() }
+                }
             })
         } else {
-            closing.forEach { $0.orderOut(nil) }
+            closing.forEach { $0.tearDown() }
         }
         if cursorHidden {            // 숨긴 적 있을 때만 복구(unhide 카운터 불균형 방지)
             NSCursor.unhide()

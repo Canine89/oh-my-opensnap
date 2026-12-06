@@ -37,6 +37,7 @@ final class VideoEditorView: NSView {
     private var duration: Double = 0
     private var isBusy = false
     private var timeObserver: Any?
+    private var isShowingPauseIcon: Bool?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -80,10 +81,31 @@ final class VideoEditorView: NSView {
         playerView.player = nil
         representedURL = nil
         duration = 0
+        isShowingPauseIcon = nil
     }
 
     func togglePlayback() {
         togglePlay()
+    }
+
+    func stepBackward() {
+        guard !isBusy else { return }
+        skipBackward()
+    }
+
+    func stepForward() {
+        guard !isBusy else { return }
+        skipForward()
+    }
+
+    func markStart() {
+        guard !isBusy else { return }
+        setCurrentAsStart()
+    }
+
+    func markEnd() {
+        guard !isBusy else { return }
+        setCurrentAsEnd()
     }
 
     private func build() {
@@ -113,11 +135,11 @@ final class VideoEditorView: NSView {
             button.controlSize = .regular
             button.target = self
         }
-        setStartButton.toolTip = loc("Use the current position as the range start", "현재 재생 위치를 구간 시작으로")
-        setEndButton.toolTip = loc("Use the current position as the range end", "현재 재생 위치를 구간 끝으로")
+        setStartButton.toolTip = loc("Use the current position as the range start (I)", "현재 재생 위치를 구간 시작으로 (I)")
+        setEndButton.toolTip = loc("Use the current position as the range end (O)", "현재 재생 위치를 구간 끝으로 (O)")
         resetButton.toolTip = loc("Reset the range to the full video", "선택 구간을 전체로 되돌림")
-        backButton.toolTip = loc("Back 5 seconds", "5초 뒤로")
-        forwardButton.toolTip = loc("Forward 5 seconds", "5초 앞으로")
+        backButton.toolTip = loc("Back 5 seconds (←)", "5초 뒤로 (←)")
+        forwardButton.toolTip = loc("Forward 5 seconds (→)", "5초 앞으로 (→)")
         playButton.toolTip = loc("Play/Pause (Space)", "재생/일시정지 (Space)")
 
         // 내보내기 세 가지를 풀다운 메뉴 하나로 — "GIF 30"처럼 뜻 모를 버튼을 없앤다.
@@ -238,6 +260,9 @@ final class VideoEditorView: NSView {
     @objc private func togglePlay() {
         guard let player = playerView.player else { return }
         if player.rate == 0 {
+            if duration > 0, currentPlaybackSeconds() >= max(0, duration - 0.05) {
+                seek(to: timelineView.startTime)
+            }
             player.play()
         } else {
             player.pause()
@@ -413,7 +438,10 @@ final class VideoEditorView: NSView {
     }
 
     private func updatePlayButton() {
-        let symbol = (playerView.player?.rate ?? 0) == 0 ? "play.fill" : "pause.fill"
+        let isPlaying = (playerView.player?.rate ?? 0) != 0
+        guard isShowingPauseIcon != isPlaying else { return }
+        isShowingPauseIcon = isPlaying
+        let symbol = isPlaying ? "pause.fill" : "play.fill"
         playButton.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
     }
 

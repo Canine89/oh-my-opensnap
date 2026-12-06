@@ -16,7 +16,9 @@ final class LibraryWindowController: NSObject, NSWindowDelegate, NSCollectionVie
     private let previewScroll = ZoomableScrollView()
     private let editorView = EditorImageView()
     private let videoEditorView = VideoEditorView()
-    private let animatedImageView = WKWebView()
+    /// GIF를 열 때만 지연 생성하고 닫히거나 다른 항목으로 바뀌면 해제해 WebKit 상주 메모리를 없앤다.
+    private var animatedImageView: WKWebView?
+    private weak var previewContainer: NSView?
     private let emptyState = NSStackView()
     private let emptyHintLabel = NSTextField(wrappingLabelWithString: "")
     private let cropDoneButton = NSButton(title: loc("Done", "완료"), target: nil, action: nil)
@@ -52,6 +54,9 @@ final class LibraryWindowController: NSObject, NSWindowDelegate, NSCollectionVie
         "a": .arrow, "r": .rectangle, "o": .ellipse, "m": .mosaic
     ]
     private var selectedItem: LibraryItem?
+    /// 창을 닫아 메모리를 비운 뒤 다시 열 때 직전 항목으로 복원하기 위한 기억.
+    private var lastSelectedURL: URL?
+    private var totalItemCount = 0
     private var keyMonitor: Any?
     private var boundsObserver: Any?
 
@@ -144,9 +149,20 @@ final class LibraryWindowController: NSObject, NSWindowDelegate, NSCollectionVie
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, let window = self.window, window.isVisible, window.isKeyWindow else { return event }
             let significantFlags = event.modifierFlags.intersection([.command, .option, .control])
-            if event.keyCode == 49, significantFlags.isEmpty, self.videoEditorView.isHidden == false {
-                self.videoEditorView.togglePlayback()
-                return nil
+            if significantFlags.isEmpty, self.videoEditorView.isHidden == false, !(window.firstResponder is NSTextView) {
+                switch event.keyCode {
+                case 49: self.videoEditorView.togglePlayback(); return nil       // Space
+                case 123: self.videoEditorView.stepBackward(); return nil        // ←
+                case 124: self.videoEditorView.stepForward(); return nil         // →
+                default: break
+                }
+                if !event.modifierFlags.contains(.shift) {
+                    switch event.charactersIgnoringModifiers?.lowercased() {
+                    case "i": self.videoEditorView.markStart(); return nil
+                    case "o": self.videoEditorView.markEnd(); return nil
+                    default: break
+                    }
+                }
             }
             // 썸네일 목록에 포커스가 있을 때 ⌫ → 휴지통으로. (에디터 포커스면 주석 삭제가 우선)
             if (event.keyCode == 51 || event.keyCode == 117), significantFlags.isEmpty,
@@ -241,6 +257,8 @@ final class LibraryWindowController: NSObject, NSWindowDelegate, NSCollectionVie
         guard let window else { return }
         let wasVisible = window.isVisible
         editorView.flushPendingAnnotationChanges()
+        videoEditorView.stop()
+        unloadAnimatedImageView()
         window.delegate = nil
         window.close()
         if let boundsObserver {
@@ -254,6 +272,7 @@ final class LibraryWindowController: NSObject, NSWindowDelegate, NSCollectionVie
         NotificationCenter.default.removeObserver(self, name: .libraryDidChange, object: nil)
         NotificationCenter.default.removeObserver(self, name: .hotkeyChanged, object: nil)
         self.window = nil
+        previewContainer = nil
         splitViewController = nil
         styleControls = nil
         if wasVisible { showWindow() }
@@ -310,11 +329,13 @@ final class LibraryWindowController: NSObject, NSWindowDelegate, NSCollectionVie
 
     private func buildPreview() -> NSView {
         let previewContainer = NSView()
+        self.previewContainer = previewContainer
         previewContainer.wantsLayer = true
         previewContainer.layer?.backgroundColor = NSColor.underPageBackgroundColor.cgColor
 
         editorView.onImageChanged = { [weak self] in
             guard let self else { return }
+            self.updateWindowSubtitle()
             DispatchQueue.main.async {
                 self.previewScroll.zoomToFit()
                 self.window?.makeFirstResponder(self.editorView)
@@ -380,10 +401,6 @@ final class LibraryWindowController: NSObject, NSWindowDelegate, NSCollectionVie
         videoEditorView.isHidden = true
         previewContainer.addSubview(videoEditorView)
 
-        animatedImageView.translatesAutoresizingMaskIntoConstraints = false
-        animatedImageView.isHidden = true
-        previewContainer.addSubview(animatedImageView)
-
         buildEmptyState()
         previewContainer.addSubview(emptyState)
 
@@ -435,11 +452,6 @@ final class LibraryWindowController: NSObject, NSWindowDelegate, NSCollectionVie
             videoEditorView.leadingAnchor.constraint(equalTo: previewContainer.leadingAnchor),
             videoEditorView.trailingAnchor.constraint(equalTo: previewContainer.trailingAnchor),
             videoEditorView.bottomAnchor.constraint(equalTo: previewContainer.bottomAnchor),
-
-            animatedImageView.topAnchor.constraint(equalTo: previewContainer.topAnchor, constant: 18),
-            animatedImageView.leadingAnchor.constraint(equalTo: previewContainer.leadingAnchor, constant: 18),
-            animatedImageView.trailingAnchor.constraint(equalTo: previewContainer.trailingAnchor, constant: -18),
-            animatedImageView.bottomAnchor.constraint(equalTo: previewContainer.bottomAnchor, constant: -18),
 
             emptyState.centerXAnchor.constraint(equalTo: previewContainer.centerXAnchor),
             emptyState.centerYAnchor.constraint(equalTo: previewContainer.centerYAnchor),
@@ -774,9 +786,10 @@ final class LibraryWindowController: NSObject, NSWindowDelegate, NSCollectionVie
     }
 
     private func applyItems(_ items: [LibraryItem]) {
+        totalItemCount = items.count
         sections = Self.groupByDate(items)
         collectionView.reloadData()
-        window?.subtitle = items.isEmpty ? "" : loc(items.count == 1 ? "1 item" : "\(items.count) items", "\(items.count)개 항목")
+        updateWindowSubtitle()
 
         if let url = requestedSelection, let indexPath = indexPath(for: url) {
             requestedSelection = nil
@@ -790,22 +803,38 @@ final class LibraryWindowController: NSObject, NSWindowDelegate, NSCollectionVie
             return
         }
 
-        // 선택 유지 또는 첫 항목 선택
+        // 선택 유지(창 닫기 전 보던 항목 복원 포함) 또는 첫 항목 선택
         if let selected = selectedItem, let indexPath = indexPath(for: selected.url) {
+            select(indexPath)
+        } else if let lastURL = lastSelectedURL, let indexPath = indexPath(for: lastURL) {
             select(indexPath)
         } else if let first = firstIndexPath {
             select(first)
         } else {
             selectedItem = nil
+            lastSelectedURL = nil
             editorView.image = nil
             videoEditorView.stop()
             videoEditorView.isHidden = true
-            animatedImageView.loadHTMLString("", baseURL: nil)
-            animatedImageView.isHidden = true
+            unloadAnimatedImageView()
             previewScroll.isHidden = true
             zoomBadge.isHidden = true
             emptyState.isHidden = false
+            updateWindowSubtitle()
             window?.toolbar?.validateVisibleItems()
+        }
+    }
+
+    private func updateWindowSubtitle() {
+        guard totalItemCount > 0 else {
+            window?.subtitle = ""
+            return
+        }
+        let countText = loc(totalItemCount == 1 ? "1 item" : "\(totalItemCount) items", "\(totalItemCount)개 항목")
+        if selectedItem?.kind == .image, let size = editorView.image?.size, size.width > 0, size.height > 0 {
+            window?.subtitle = "\(countText) · \(Int(size.width.rounded())) × \(Int(size.height.rounded()))"
+        } else {
+            window?.subtitle = countText
         }
     }
 
@@ -859,14 +888,14 @@ final class LibraryWindowController: NSObject, NSWindowDelegate, NSCollectionVie
         previewGeneration += 1
         editorView.flushPendingAnnotationChanges()     // 이전 항목의 마지막 편집을 먼저 저장
         selectedItem = item
+        lastSelectedURL = item.url
         emptyState.isHidden = true
         cropDoneButton.isHidden = true
         cropCancelButton.isHidden = true
         switch item.kind {
         case .video:
             editorView.image = nil
-            animatedImageView.loadHTMLString("", baseURL: nil)
-            animatedImageView.isHidden = true
+            unloadAnimatedImageView()
             previewScroll.isHidden = true
             zoomBadge.isHidden = true
             videoEditorView.isHidden = false
@@ -877,22 +906,47 @@ final class LibraryWindowController: NSObject, NSWindowDelegate, NSCollectionVie
             videoEditorView.isHidden = true
             previewScroll.isHidden = true
             zoomBadge.isHidden = true
-            animatedImageView.isHidden = false
             showAnimatedImagePreview(item)
         case .image:
             videoEditorView.stop()
             videoEditorView.isHidden = true
-            animatedImageView.loadHTMLString("", baseURL: nil)
-            animatedImageView.isHidden = true
+            unloadAnimatedImageView()
             previewScroll.isHidden = false
             zoomBadge.isHidden = false
             showImagePreview(item)
         }
+        updateWindowSubtitle()
         window?.toolbar?.validateVisibleItems()
     }
 
     private func showAnimatedImagePreview(_ item: LibraryItem) {
-        animatedImageView.loadFileURL(item.url, allowingReadAccessTo: item.url.deletingLastPathComponent())
+        let webView: WKWebView
+        if let existing = animatedImageView {
+            webView = existing
+        } else if let container = previewContainer {
+            let created = WKWebView()
+            created.translatesAutoresizingMaskIntoConstraints = false
+            container.addSubview(created, positioned: .below, relativeTo: emptyState)
+            NSLayoutConstraint.activate([
+                created.topAnchor.constraint(equalTo: container.topAnchor, constant: 18),
+                created.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 18),
+                created.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -18),
+                created.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -18)
+            ])
+            animatedImageView = created
+            webView = created
+        } else {
+            return
+        }
+        webView.isHidden = false
+        webView.loadFileURL(item.url, allowingReadAccessTo: item.url.deletingLastPathComponent())
+    }
+
+    private func unloadAnimatedImageView() {
+        guard let webView = animatedImageView else { return }
+        webView.stopLoading()
+        webView.removeFromSuperview()
+        animatedImageView = nil
     }
 
     private func showImagePreview(_ item: LibraryItem) {
@@ -1232,7 +1286,16 @@ final class LibraryWindowController: NSObject, NSWindowDelegate, NSCollectionVie
     }
 
     func windowWillClose(_ notification: Notification) {
+        previewGeneration += 1
+        lastSelectedURL = selectedItem?.url ?? lastSelectedURL
         editorView.flushPendingAnnotationChanges()
+        videoEditorView.stop()
+        unloadAnimatedImageView()
+        editorView.image = nil
+        selectedItem = nil
+        sections.removeAll()
+        collectionView.reloadData()
+        CaptureLibrary.shared.clearThumbnailCache()
         NotificationCenter.default.removeObserver(self, name: .libraryDidChange, object: nil)
         if let keyMonitor {
             NSEvent.removeMonitor(keyMonitor)
@@ -1388,13 +1451,27 @@ final class ThumbnailItem: NSCollectionViewItem {
         return fullFormatter.string(from: date)
     }
 
-    // 언어 설정을 따라가야 해서 static let 캐시 대신 언어별로 만든다 (가벼운 포맷터라 충분).
-    private static var timeFormatter: DateFormatter { makeFormatter("HH:mm", "HH:mm") }
-    private static var dayFormatter: DateFormatter { makeFormatter("MMM d", "M월 d일") }
-    private static var fullFormatter: DateFormatter { makeFormatter("M/d/yyyy", "yyyy. M. d.") }
-    private static func makeFormatter(_ en: String, _ ko: String) -> DateFormatter {
+    // 언어별 캐시 — 스크롤/리로드마다 DateFormatter를 새로 할당하지 않는다. (메인 스레드 전용)
+    private static var cachedLanguage: AppLanguage?
+    private static var cachedTimeFormatter: DateFormatter?
+    private static var cachedDayFormatter: DateFormatter?
+    private static var cachedFullFormatter: DateFormatter?
+
+    private static func ensureFormatters() {
+        let language = Settings.shared.appLanguage
+        guard cachedLanguage != language || cachedTimeFormatter == nil else { return }
+        cachedLanguage = language
+        cachedTimeFormatter = makeFormatter("HH:mm", "HH:mm", language: language)
+        cachedDayFormatter = makeFormatter("MMM d", "M월 d일", language: language)
+        cachedFullFormatter = makeFormatter("M/d/yyyy", "yyyy. M. d.", language: language)
+    }
+
+    private static var timeFormatter: DateFormatter { ensureFormatters(); return cachedTimeFormatter! }
+    private static var dayFormatter: DateFormatter { ensureFormatters(); return cachedDayFormatter! }
+    private static var fullFormatter: DateFormatter { ensureFormatters(); return cachedFullFormatter! }
+    private static func makeFormatter(_ en: String, _ ko: String, language: AppLanguage) -> DateFormatter {
         let f = DateFormatter()
-        let korean = Settings.shared.appLanguage == .korean
+        let korean = language == .korean
         f.locale = Locale(identifier: korean ? "ko_KR" : "en_US")
         f.dateFormat = korean ? ko : en
         return f

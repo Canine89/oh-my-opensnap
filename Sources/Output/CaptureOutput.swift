@@ -7,18 +7,14 @@ enum CaptureOutput {
                                                    qos: .userInitiated)
 
     static func deliver(cgImage: CGImage, scale: CGFloat) {
-        // 논리 크기(point)를 지정해 붙여넣기 시 올바른 크기로 들어가게 한다.
-        let logicalSize = NSSize(width: CGFloat(cgImage.width) / scale,
-                                 height: CGFloat(cgImage.height) / scale)
-        let image = NSImage(cgImage: cgImage, size: logicalSize)
-
         let playSound = Settings.shared.playSound
         let capturedAt = Date()
 
-        // PNG 인코딩은 메인 밖에서 — 큰 Retina 캡처에서 짧은 멈춤을 피한다.
+        // PNG 인코딩과 HUD 썸네일 축소는 메인 밖에서 — 큰 Retina 캡처의 멈춤과 메모리 피크를 줄인다.
         let openLibrary = Settings.shared.openLibraryAfterCapture
         encodeQueue.async {
             let pngData = pngDataPreservingAlpha(from: cgImage, scale: scale)
+            let thumbnail = HUDThumbnail.make(from: cgImage)
             DispatchQueue.main.async {
                 guard let pngData else {
                     OperationErrorPresenter.show(CocoaError(.fileWriteUnknown), action: loc("Could not encode the capture", "캡처 이미지를 변환하지 못했습니다"))
@@ -26,7 +22,7 @@ enum CaptureOutput {
                 }
                 copyToClipboard(pngData: pngData)
                 if playSound { NSSound(named: NSSound.Name("Pop"))?.play() }
-                ThumbnailHUD.show(image)
+                ThumbnailHUD.show(thumbnail)
                 CaptureLibrary.shared.save(pngData: pngData, date: capturedAt) { url, error in
                     let showSaved = { if openLibrary { LibraryWindowController.shared.showWindow(selecting: url) } }
                     // 저장 실패 뒤 [다시 시도]로 저장되면 정상 저장과 같이 새 캡처를 보여준다.
