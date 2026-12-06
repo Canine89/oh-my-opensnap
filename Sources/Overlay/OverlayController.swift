@@ -42,7 +42,7 @@ final class OverlayController {
     private let watchdogTimeout: TimeInterval = 30
 
     func begin(mode: Mode = .stillImage) {
-        guard !active, choiceHUD == nil else { return }
+        guard !active, choiceHUD == nil, !ScrollCaptureController.shared.isActive else { return }
         active = true
         // 스냅샷을 확보하기 전에는 앱 활성화나 창 숨김으로 포커스를 바꾸지 않는다.
         // 여기서 활성화하면 Excel 등의 드롭다운이 닫힌 뒤의 화면이 저장된다.
@@ -129,7 +129,7 @@ final class OverlayController {
             view.hitTester = tester
             view.confirmEnabled = mode != .askAfterSelection
             view.adjustingHint = mode == .askAfterSelection
-                ? loc("Drag to adjust · ⏎ image · R video · Esc cancel", "드래그 조절 · ⏎ 이미지 · R 영상 · Esc 취소")
+                ? loc("Drag to adjust · ⏎ image · S scroll · R video · Esc cancel", "드래그 조절 · ⏎ 이미지 · S 스크롤 · R 영상 · Esc 취소")
                 : loc("Drag to adjust · ⏎ capture · Esc cancel", "드래그 조절 · ⏎ 캡처 · Esc 취소")
             view.onFinish = { [weak self, weak window] rect in
                 switch mode {
@@ -402,6 +402,13 @@ final class OverlayController {
                                                   excluding: excluded,
                                                   snapshot: snapshot)
                       },
+                      scrollAction: { [weak self] in
+                          self?.startScrollCapture(viewRect: viewRect,
+                                                   scale: scale,
+                                                   display: display,
+                                                   displayID: displayID,
+                                                   excluding: excluded)
+                      },
                       videoAction: { [weak self] in
                           self?.startVideo(viewRect: viewRect,
                                            scale: scale,
@@ -446,6 +453,18 @@ final class OverlayController {
                                                               excluding: excluded,
                                                               snapshot: snapshot)
                                    },
+                                   onScroll: { [weak self, weak view] in
+                                       guard let self, self.active, self.generation == session else { return }
+                                       self.choiceHUD = nil
+                                       guard let rect = view?.currentSelection else { self.cancel(); return }
+                                       let excluded = self.overlayWindows
+                                       self.teardown()
+                                       self.startScrollCapture(viewRect: rect,
+                                                               scale: scale,
+                                                               display: display,
+                                                               displayID: displayID,
+                                                               excluding: excluded)
+                                   },
                                    onVideo: { [weak self, weak view] in
                                        guard let self, self.active, self.generation == session else { return }
                                        self.choiceHUD = nil
@@ -480,6 +499,13 @@ final class OverlayController {
                       imageAction: { [weak self] in
                           self?.captureWindowSelection(windowSelection, snapshot: snapshot)
                       },
+                      scrollAction: { [weak self] in
+                          self?.startScrollCapture(viewRect: windowSelection.rect,
+                                                   scale: scale,
+                                                   display: display,
+                                                   displayID: displayID,
+                                                   excluding: excluded)
+                      },
                       videoAction: { [weak self] in
                           self?.startVideo(viewRect: windowSelection.rect,
                                            scale: scale,
@@ -492,6 +518,7 @@ final class OverlayController {
     private func presentChoice(anchor: CGRect,
                                context: CaptureChoiceHUD.Context,
                                imageAction: @escaping () -> Void,
+                               scrollAction: @escaping () -> Void,
                                videoAction: @escaping () -> Void) {
         // 결정과 콜백 사이에 종료 등으로 취소되었으면 캡처/녹화를 시작하지 않는다.
         let session = generation
@@ -501,6 +528,11 @@ final class OverlayController {
                                        guard let self, self.generation == session else { return }
                                        self.choiceHUD = nil
                                        imageAction()
+                                   },
+                                   onScroll: { [weak self] in
+                                       guard let self, self.generation == session else { return }
+                                       self.choiceHUD = nil
+                                       scrollAction()
                                    },
                                    onVideo: { [weak self] in
                                        guard let self, self.generation == session else { return }
@@ -539,6 +571,25 @@ final class OverlayController {
                 }
             } catch {
                 NSLog("Still capture failed: \(error)")
+                await MainActor.run { LibraryWindowController.shared.restoreAfterCapture() }
+            }
+        }
+    }
+
+    private func startScrollCapture(viewRect: CGRect,
+                                    scale: CGFloat,
+                                    display: SCDisplay,
+                                    displayID: CGDirectDisplayID,
+                                    excluding excluded: [SCWindow]) {
+        performCapture {
+            do {
+                try await ScrollCaptureController.shared.start(display: display,
+                                                               displayID: displayID,
+                                                               rect: viewRect,
+                                                               scale: scale,
+                                                               excluding: excluded)
+            } catch {
+                OperationErrorPresenter.show(error, action: loc("Could not start scroll capture", "스크롤 캡처를 시작하지 못했습니다"))
                 await MainActor.run { LibraryWindowController.shared.restoreAfterCapture() }
             }
         }

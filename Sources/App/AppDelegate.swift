@@ -58,6 +58,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         preparingToTerminate = true
         CaptureCoordinator.shared.isSuspended = true
         OverlayController.shared.cancelForTermination()
+        ScrollCaptureController.shared.cancel()
         LibraryWindowController.shared.flushPendingEdits()
         Task { @MainActor in
             do {

@@ -61,6 +61,7 @@ final class ZoomableScrollView: NSScrollView {
 
     /// 창 크기는 그대로 두고, 이미지가 미리보기 영역을 채우도록 배율을 맞춘다.
     /// 큰 캡처는 축소하고 작은 캡처는 확대해 → 캡처 크기와 무관하게 일관된 크기로 보인다.
+    /// 스크롤 캡처처럼 세로로 매우 긴 이미지는 글자가 읽히도록 가로 폭에 맞추고 맨 위를 보여 준다.
     func zoomToFit() {
         isFitMode = true
         guard let document = documentView, document.bounds.width > 0, document.bounds.height > 0 else { return }
@@ -70,9 +71,14 @@ final class ZoomableScrollView: NSScrollView {
         let inset: CGFloat = 36
         let available = CGSize(width: max(1, contentView.frame.width - inset * 2),
                                height: max(1, contentView.frame.height - inset * 2))
-        let fit = min(available.width / document.bounds.width,
-                      available.height / document.bounds.height)
+        let fitWidth = available.width / document.bounds.width
+        let fitHeight = available.height / document.bounds.height
+        let isTallScrollCapture = document.bounds.height / document.bounds.width > 2.2 && fitHeight < fitWidth * 0.75
+        let fit = isTallScrollCapture ? min(fitWidth, 1.0) : min(fitWidth, fitHeight)
         magnification = max(minMagnification, min(fit, maxMagnification))
+        if isTallScrollCapture {
+            document.scroll(.zero)
+        }
     }
 
     /// 창 크기가 바뀌었을 때 '맞춤' 상태면 다시 맞춘다.

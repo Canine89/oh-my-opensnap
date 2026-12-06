@@ -8,6 +8,8 @@ final class MenuBarController: NSObject {
     private var captureItem: NSMenuItem?
     private var pauseVideoItem: NSMenuItem?
     private var stopVideoItem: NSMenuItem?
+    private var finishScrollItem: NSMenuItem?
+    private var cancelScrollItem: NSMenuItem?
 
     // 녹화 경과 시간을 상태 아이콘 옆에 표시하기 위한 상태
     private var recordingTimer: Timer?
@@ -37,6 +39,8 @@ final class MenuBarController: NSObject {
                                                name: .hotkeyChanged, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(refreshVideoState),
                                                name: .videoRecordingStateDidChange, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(refreshScrollState),
+                                               name: .scrollCaptureStateDidChange, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(showWelcome),
                                                name: .showWelcomeRequested, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(languageChanged),
@@ -58,6 +62,8 @@ final class MenuBarController: NSObject {
         captureItem = addItem(to: menu, title: loc("Capture", "캡처"), action: #selector(captureArea))
         pauseVideoItem = addItem(to: menu, title: pauseVideoTitle(), action: #selector(toggleVideoPause))
         stopVideoItem = addItem(to: menu, title: loc("Stop Recording", "촬영 중지"), action: #selector(stopVideo))
+        finishScrollItem = addItem(to: menu, title: loc("Finish Scroll Capture", "스크롤 캡처 완료"), action: #selector(finishScrollCapture))
+        cancelScrollItem = addItem(to: menu, title: loc("Cancel Scroll Capture", "스크롤 캡처 취소"), action: #selector(cancelScrollCapture))
         addItem(to: menu, title: loc("Library…", "라이브러리…"), action: #selector(openLibrary), key: "l")
         menu.addItem(.separator())
         addItem(to: menu, title: loc("Settings…", "설정…"), action: #selector(openPreferences), key: ",")
@@ -73,6 +79,7 @@ final class MenuBarController: NSObject {
         statusItem.menu = menu
         refreshShortcut()
         refreshVideoState()
+        refreshScrollState()
     }
 
     @objc private func languageChanged() {
@@ -169,6 +176,22 @@ final class MenuBarController: NSObject {
         return item
     }
 
+    @objc private func refreshScrollState() {
+        let active = ScrollCaptureController.shared.isActive
+        finishScrollItem?.isEnabled = active
+        finishScrollItem?.isHidden = !active
+        cancelScrollItem?.isEnabled = active
+        cancelScrollItem?.isHidden = !active
+    }
+
+    @objc private func finishScrollCapture() {
+        ScrollCaptureController.shared.finish()
+    }
+
+    @objc private func cancelScrollCapture() {
+        ScrollCaptureController.shared.cancel()
+    }
+
     @objc private func captureArea() {
         CaptureCoordinator.shared.startAreaCapture()
     }
@@ -205,5 +228,6 @@ extension MenuBarController: NSMenuDelegate {
     func menuWillOpen(_ menu: NSMenu) {
         refreshShortcut()   // 앱 시작 시 등록 결과는 메뉴 구성 뒤에 나온다
         refreshVideoState()
+        refreshScrollState()
     }
 }

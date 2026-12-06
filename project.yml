@@ -47,6 +47,7 @@ targets:
       - path: Sources/CaptureCore/WindowChromeDetector.swift
       - path: Sources/CaptureCore/HeaderEdgeRefiner.swift
       - path: Sources/CaptureCore/WindowHitTester.swift
+      - path: Sources/CaptureCore/ScrollCaptureStitcher.swift
       - path: Sources/Permissions/AccessibilityPermission.swift
       - path: Sources/Overlay/OverlayWindow.swift
       - path: Sources/Overlay/OverlayView.swift

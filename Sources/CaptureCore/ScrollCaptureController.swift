@@ -1,0 +1,387 @@
+import AppKit
+import CoreMedia
+import CoreVideo
+import ScreenCaptureKit
+import VideoToolbox
+
+extension Notification.Name {
+    static let scrollCaptureStateDidChange = Notification.Name("com.goldenrabbit.ohmyopensnap.scrollCaptureStateDidChange")
+}
+
+/// 선택한 영역을 스크롤하며 연속 캡처·이어붙이기(스티칭)를 제어한다.
+/// - 기본은 수동 스크롤(추가 권한 없이 화면 녹화 권한만으로 동작).
+/// - 사용자가 [자동 스크롤]을 켜면(손쉬운 사용 권한 허용 시) `CGEvent` 휠 이벤트로
+///   부드럽게 내려가며 페이지 끝을 감지해 자동으로 멈춘다.
+@MainActor
+final class ScrollCaptureController: NSObject, SCStreamOutput, SCStreamDelegate {
+    static let shared = ScrollCaptureController()
+    private override init() { super.init() }
+
+    private(set) var isActive = false
+
+    private var stream: SCStream?
+    private var hud: ScrollCaptureHUD?
+    private var regionOverlay: RecordingRegionOverlay?
+    private var scale: CGFloat = 1
+    private var captureRect: CGRect = .zero
+    private var displayBounds: CGRect = .zero
+    private var sessionID = UUID()
+
+    private var isAutoScrolling = false
+    private var autoScrollTimer: Timer?
+    private var autoScrollUnchangedTicks = 0
+    private var lastAutoScrollHeight = 0
+    private var didPositionCursorForAutoScroll = false
+    private var noMatchStreak = 0
+    private var lastPixelWidth = 0
+    private var lastPixelHeight = 0
+    private var lastPreviewImage: CGImage?
+
+    private var isFinishing = false
+
+    /// 스트림 콜백과 스티칭은 직렬 백그라운드 큐에서 수행해 메인 스레드 버벅임을 없앤다.
+    nonisolated private let stitchQueue = DispatchQueue(label: "com.goldenrabbit.ohmyopensnap.scroll-stitch",
+                                                        qos: .userInitiated)
+    nonisolated(unsafe) private var stitcher = ScrollCaptureStitcher()
+    nonisolated(unsafe) private var activeSessionID = UUID()
+
+    func start(display: SCDisplay,
+               displayID: CGDirectDisplayID,
+               rect: CGRect,
+               scale: CGFloat,
+               excluding: [SCWindow]) async throws {
+        guard !isActive, !VideoRecordingController.shared.isRecording else { return }
+
+        let integral = rect.integral
+        guard integral.width >= 16, integral.height >= 32 else { return }
+
+        let pixelW = max(16, Int((integral.width * scale).rounded()))
+        let pixelH = max(32, Int((integral.height * scale).rounded()))
+
+        let config = SCStreamConfiguration()
+        config.sourceRect = integral
+        config.width = pixelW
+        config.height = pixelH
+        config.minimumFrameInterval = CMTime(value: 1, timescale: 15)
+        config.pixelFormat = kCVPixelFormatType_32BGRA
+        config.queueDepth = 3
+        config.showsCursor = false
+
+        let filter = SCContentFilter(display: display, excludingWindows: excluding)
+        let stream = SCStream(filter: filter, configuration: config, delegate: self)
+
+        let nextSession = UUID()
+        self.sessionID = nextSession
+        self.scale = scale
+        self.captureRect = integral
+        self.displayBounds = CGDisplayBounds(displayID)
+        self.lastPixelWidth = pixelW
+        self.lastPixelHeight = pixelH
+        self.lastPreviewImage = nil
+        self.noMatchStreak = 0
+        self.isFinishing = false
+        self.isAutoScrolling = false
+        self.didPositionCursorForAutoScroll = false
+
+        stitchQueue.sync {
+            self.activeSessionID = nextSession
+            self.stitcher = ScrollCaptureStitcher()
+        }
+
+        do {
+            try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: stitchQueue)
+            self.stream = stream
+            isActive = true
+            try await stream.startCapture()
+        } catch {
+            self.stream = nil
+            isActive = false
+            stitchQueue.async { self.stitcher.reset() }
+            throw error
+        }
+
+        let overlay = RecordingRegionOverlay(displayID: displayID, captureRect: integral)
+        self.regionOverlay = overlay
+        overlay?.show()
+
+        let anchorScreenRect = Self.appKitScreenRect(for: integral, displayID: displayID)
+        let hud = ScrollCaptureHUD(anchorScreenRect: anchorScreenRect,
+                                   onToggleAutoScroll: { [weak self] in self?.toggleAutoScroll() },
+                                   onFinish: { [weak self] in self?.finish() },
+                                   onCancel: { [weak self] in self?.cancel() })
+        self.hud = hud
+        hud.update(pixelWidth: pixelW,
+                   pixelHeight: pixelH,
+                   preview: nil,
+                   hint: loc("Scroll down slowly inside the frame", "영역 안에서 아래로 천천히 스크롤하세요"),
+                   isAutoScrolling: false)
+        hud.show()
+
+        NotificationCenter.default.post(name: .scrollCaptureStateDidChange, object: nil)
+    }
+
+    func finish() {
+        guard isActive, !isFinishing else { return }
+        isFinishing = true
+        stopAutoScroll()
+        hud?.setFinishing()
+
+        let currentStream = stream
+        stream = nil
+        let capturedScale = scale
+        let finishedSession = sessionID
+        let nextSession = UUID()
+        sessionID = nextSession
+
+        Task {
+            if let currentStream {
+                try? await currentStream.stopCapture()
+            }
+            let finalImage: CGImage? = await withCheckedContinuation { continuation in
+                stitchQueue.async {
+                    guard self.activeSessionID == finishedSession else {
+                        continuation.resume(returning: nil)
+                        return
+                    }
+                    let rendered = self.stitcher.renderFinalImage()
+                    self.stitcher.reset()
+                    self.activeSessionID = nextSession
+                    continuation.resume(returning: rendered)
+                }
+            }
+            cleanupUI()
+            if let finalImage {
+                CaptureOutput.deliver(cgImage: finalImage, scale: capturedScale)
+            }
+            LibraryWindowController.shared.restoreAfterCapture()
+        }
+    }
+
+    func cancel() {
+        guard isActive else { return }
+        stopAutoScroll()
+        let currentStream = stream
+        stream = nil
+        let nextSession = UUID()
+        sessionID = nextSession
+
+        stitchQueue.async {
+            self.activeSessionID = nextSession
+            self.stitcher.reset()
+        }
+        if let currentStream {
+            currentStream.stopCapture(completionHandler: { _ in })
+        }
+        cleanupUI()
+        LibraryWindowController.shared.restoreAfterCapture()
+    }
+
+    // MARK: - 자동 스크롤
+
+    private func toggleAutoScroll() {
+        guard isActive, !isFinishing else { return }
+        if isAutoScrolling {
+            stopAutoScroll()
+            hud?.update(pixelWidth: lastPixelWidth,
+                        pixelHeight: lastPixelHeight,
+                        preview: lastPreviewImage,
+                        hint: loc("Auto scroll paused · scroll manually or press Done", "자동 스크롤 중지 · 직접 스크롤하거나 완료를 누르세요"),
+                        isAutoScrolling: false)
+            return
+        }
+
+        guard AccessibilityPermission.isGranted else {
+            AccessibilityPermission.request()
+            hud?.update(pixelWidth: lastPixelWidth,
+                        pixelHeight: lastPixelHeight,
+                        preview: lastPreviewImage,
+                        hint: loc("Allow Accessibility for auto scroll — manual scrolling works right away",
+                                  "자동 스크롤은 손쉬운 사용 권한이 필요합니다 (수동 스크롤은 바로 가능)"),
+                        isAutoScrolling: false,
+                        isWarning: true)
+            return
+        }
+
+        isAutoScrolling = true
+        autoScrollUnchangedTicks = 0
+        lastAutoScrollHeight = lastPixelHeight
+        didPositionCursorForAutoScroll = false
+        hud?.update(pixelWidth: lastPixelWidth,
+                    pixelHeight: lastPixelHeight,
+                    preview: lastPreviewImage,
+                    hint: loc("Auto scrolling… press Stop or Done anytime", "자동 스크롤 중… 언제든 중지하거나 완료할 수 있습니다"),
+                    isAutoScrolling: true)
+
+        autoScrollTimer = Timer.scheduledTimer(withTimeInterval: 0.22, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.performAutoScrollTick()
+            }
+        }
+    }
+
+    private func stopAutoScroll() {
+        autoScrollTimer?.invalidate()
+        autoScrollTimer = nil
+        isAutoScrolling = false
+    }
+
+    private func performAutoScrollTick() {
+        guard isActive, isAutoScrolling, !isFinishing else { stopAutoScroll(); return }
+
+        if lastPixelHeight > lastAutoScrollHeight {
+            lastAutoScrollHeight = lastPixelHeight
+            autoScrollUnchangedTicks = 0
+        } else {
+            autoScrollUnchangedTicks += 1
+            // 첫 틱 직후가 아닌 상태에서 연속 5틱(약 1.1초) 동안 높이가 늘지 않으면 페이지 끝으로 판단한다.
+            if autoScrollUnchangedTicks >= 5 {
+                stopAutoScroll()
+                hud?.update(pixelWidth: lastPixelWidth,
+                            pixelHeight: lastPixelHeight,
+                            preview: lastPreviewImage,
+                            hint: loc("Reached the end · press Done to save", "페이지 끝에 도달했습니다 · 완료를 눌러 저장하세요"),
+                            isAutoScrolling: false)
+                return
+            }
+        }
+
+        let targetPoint = CGPoint(x: displayBounds.minX + captureRect.midX,
+                                  y: displayBounds.minY + captureRect.midY)
+        if !didPositionCursorForAutoScroll {
+            let currentCG = CGEvent(source: nil)?.location ?? .zero
+            let globalRect = CGRect(x: displayBounds.minX + captureRect.minX,
+                                    y: displayBounds.minY + captureRect.minY,
+                                    width: captureRect.width,
+                                    height: captureRect.height)
+            if !globalRect.contains(currentCG) {
+                CGWarpMouseCursorPosition(targetPoint)
+            }
+            didPositionCursorForAutoScroll = true
+        }
+
+        // 프레임 높이의 약 32%씩 부드럽게 내려 매칭 겹침 구간(65%+)을 넉넉히 확보한다.
+        let step = Int32(max(90, min(280, Int(captureRect.height * 0.32))))
+        if let wheel = CGEvent(scrollWheelEvent2Source: nil,
+                               units: .pixel,
+                               wheelCount: 1,
+                               wheel1: -step,
+                               wheel2: 0,
+                               wheel3: 0) {
+            wheel.location = targetPoint
+            wheel.post(tap: .cghidEventTap)
+        }
+    }
+
+    private func cleanupUI() {
+        stopAutoScroll()
+        hud?.dismiss()
+        hud = nil
+        regionOverlay?.dismiss()
+        regionOverlay = nil
+        lastPreviewImage = nil
+        isActive = false
+        isFinishing = false
+        NotificationCenter.default.post(name: .scrollCaptureStateDidChange, object: nil)
+    }
+
+    // MARK: - SCStreamOutput / SCStreamDelegate
+
+    nonisolated func stream(_ stream: SCStream,
+                            didOutputSampleBuffer sampleBuffer: CMSampleBuffer,
+                            of type: SCStreamOutputType) {
+        guard type == .screen, sampleBuffer.isValid,
+              let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer)
+        else { return }
+
+        var cgImage: CGImage?
+        let status = VTCreateCGImageFromCVPixelBuffer(pixelBuffer, options: nil, imageOut: &cgImage)
+        guard status == noErr, let frame = cgImage else { return }
+
+        let currentSession = activeSessionID
+        let result = stitcher.append(frame)
+        let preview: CGImage?
+        switch result {
+        case .initialized, .appended, .reachedHeightLimit:
+            preview = stitcher.renderPreviewImage()
+        case .unchanged, .noMatch, .sizeMismatch:
+            preview = nil
+        }
+        let width = stitcher.width
+        let totalHeight = stitcher.totalHeight
+
+        Task { @MainActor [weak self] in
+            guard let self, self.isActive, !self.isFinishing, self.sessionID == currentSession else { return }
+            self.handleStitchResult(result, width: width, height: totalHeight, preview: preview)
+        }
+    }
+
+    nonisolated func stream(_ stream: SCStream, didStopWithError error: Error) {
+        Task { @MainActor [weak self] in
+            guard let self, self.isActive, !self.isFinishing else { return }
+            self.finish()
+        }
+    }
+
+    private func handleStitchResult(_ result: ScrollCaptureStitcher.AppendResult,
+                                    width: Int,
+                                    height: Int,
+                                    preview: CGImage?) {
+        switch result {
+        case .initialized(let w, let h):
+            lastPixelWidth = w
+            lastPixelHeight = h
+            lastPreviewImage = preview
+            noMatchStreak = 0
+            hud?.update(pixelWidth: w,
+                        pixelHeight: h,
+                        preview: preview,
+                        hint: loc("Scroll down slowly inside the frame", "영역 안에서 아래로 천천히 스크롤하세요"),
+                        isAutoScrolling: isAutoScrolling)
+        case .appended(_, let totalHeight):
+            lastPixelWidth = width
+            lastPixelHeight = totalHeight
+            lastPreviewImage = preview
+            noMatchStreak = 0
+            let hint = isAutoScrolling
+                ? loc("Auto scrolling… press Stop or Done anytime", "자동 스크롤 중… 언제든 중지하거나 완료할 수 있습니다")
+                : loc("Keep scrolling down · press Done when finished", "계속 아래로 스크롤 · 끝나면 완료를 누르세요")
+            hud?.update(pixelWidth: width,
+                        pixelHeight: totalHeight,
+                        preview: preview,
+                        hint: hint,
+                        isAutoScrolling: isAutoScrolling)
+        case .reachedHeightLimit:
+            lastPixelWidth = width
+            lastPixelHeight = height
+            if let preview { lastPreviewImage = preview }
+            stopAutoScroll()
+            hud?.update(pixelWidth: width,
+                        pixelHeight: height,
+                        preview: lastPreviewImage,
+                        hint: loc("Maximum length reached · press Done to save", "최대 길이에 도달했습니다 · 완료를 눌러 저장하세요"),
+                        isAutoScrolling: false,
+                        isWarning: true)
+        case .noMatch:
+            noMatchStreak += 1
+            if noMatchStreak >= 2 {
+                hud?.update(pixelWidth: lastPixelWidth,
+                            pixelHeight: lastPixelHeight,
+                            preview: lastPreviewImage,
+                            hint: loc("Scroll a little more slowly to keep frames overlapping",
+                                      "프레임이 겹치도록 조금 더 천천히 스크롤하세요"),
+                            isAutoScrolling: isAutoScrolling,
+                            isWarning: true)
+            }
+        case .unchanged, .sizeMismatch:
+            break
+        }
+    }
+
+    private static func appKitScreenRect(for viewRect: CGRect, displayID: CGDirectDisplayID) -> CGRect {
+        guard let screen = ScreenGeometry.screen(for: displayID) else { return viewRect }
+        return CGRect(x: screen.frame.minX + viewRect.minX,
+                      y: screen.frame.maxY - viewRect.maxY,
+                      width: viewRect.width,
+                      height: viewRect.height)
+    }
+}

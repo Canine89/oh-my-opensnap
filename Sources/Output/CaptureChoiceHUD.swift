@@ -41,10 +41,11 @@ final class CaptureChoiceHUD {
     }
 
     private static let captureDismissalDelay: TimeInterval = 0.18
-    private static let minimumWidth: CGFloat = 352
+    private static let minimumWidth: CGFloat = 468
 
     private let panel: CaptureChoicePanel
     private var onImage: (() -> Void)?
+    private var onScroll: (() -> Void)?
     private var onVideo: (() -> Void)?
     private var onCancel: (() -> Void)?
     private var decided = false
@@ -65,9 +66,11 @@ final class CaptureChoiceHUD {
     init(anchor: CGRect,
          context: Context,
          onImage: @escaping () -> Void,
+         onScroll: @escaping () -> Void = {},
          onVideo: @escaping () -> Void,
          onCancel: @escaping () -> Void) {
         self.onImage = onImage
+        self.onScroll = onScroll
         self.onVideo = onVideo
         self.onCancel = onCancel
 
@@ -153,6 +156,7 @@ final class CaptureChoiceHUD {
             self.moveObserver = nil
         }
         onImage = nil
+        onScroll = nil
         onVideo = nil
         onCancel = nil
         panel.onKey = nil
@@ -178,20 +182,26 @@ final class CaptureChoiceHUD {
         let flags = event.modifierFlags.intersection([.command, .option, .control])
         guard flags.isEmpty else { return false }
         guard !decided else {
-            // 결정 후 실행 직전(페이드 대기)에 누른 Esc/⏎/R은 삼킨다. 흘려보내면 컨트롤러의
+            // 결정 후 실행 직전(페이드 대기)에 누른 Esc/⏎/S/R은 삼킨다. 흘려보내면 컨트롤러의
             // Esc 처리가 세션을 정리한 뒤에 예약된 캡처/녹화가 실행된다.
-            return [53, 36, 76].contains(event.keyCode) || event.charactersIgnoringModifiers?.lowercased() == "r"
+            let key = event.charactersIgnoringModifiers?.lowercased()
+            return [53, 36, 76].contains(event.keyCode) || key == "r" || key == "s"
         }
         switch event.keyCode {
         case 53: cancel(); return true                    // Esc
         case 36, 76: captureImage(); return true          // Return / 키패드 Enter
         default: break
         }
-        if event.charactersIgnoringModifiers?.lowercased() == "r" {
+        switch event.charactersIgnoringModifiers?.lowercased() {
+        case "s":
+            captureScroll()
+            return true
+        case "r":
             recordVideo()
             return true
+        default:
+            return false
         }
-        return false
     }
 
     // MARK: 구성
@@ -240,16 +250,19 @@ final class CaptureChoiceHUD {
         // 아래 행 — 동작
         let imageButton = HUDButton(title: loc("Capture Image", "이미지 캡처"), role: .primary, symbol: "camera.fill",
                                     keyHint: "⏎", target: self, action: #selector(captureImage))
+        let scrollButton = HUDButton(title: loc("Scroll", "스크롤"), role: .secondary, symbol: "arrow.up.and.down.text.horizontal",
+                                     keyHint: "S", target: self, action: #selector(captureScroll))
         let videoButton = HUDButton(title: loc("Record Video", "영상 촬영"), role: .secondary, symbol: "record.circle",
                                     keyHint: "R", target: self, action: #selector(recordVideo))
         let cancelButton = HUDButton(title: loc("Cancel", "취소"), role: .tertiary, symbol: nil,
                                      keyHint: "Esc", target: self, action: #selector(cancel))
         imageButton.toolTip = loc("Capture the selection as an image and copy it to the clipboard (⏎)", "선택 영역을 이미지로 캡처하고 클립보드에 복사 (⏎)")
+        scrollButton.toolTip = loc("Scroll inside the selection to capture a full long page (S)", "선택 영역을 스크롤하며 긴 페이지를 한 장으로 캡처 (S)")
         videoButton.toolTip = loc("Record the selection as a video (R)", "선택 영역을 영상으로 촬영 (R)")
         cancelButton.toolTip = loc("Cancel capture (Esc · right-click)", "캡처 취소 (Esc · 우클릭)")
         cancelButton.setContentHuggingPriority(.required, for: .horizontal)
 
-        let actions = NSStackView(views: [imageButton, videoButton, cancelButton])
+        let actions = NSStackView(views: [imageButton, scrollButton, videoButton, cancelButton])
         actions.orientation = .horizontal
         actions.alignment = .centerY
         actions.spacing = 8
@@ -279,7 +292,6 @@ final class CaptureChoiceHUD {
             actions.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: padX),
             actions.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -padX),
             actions.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -12),
-            imageButton.widthAnchor.constraint(equalTo: videoButton.widthAnchor),
             container.widthAnchor.constraint(greaterThanOrEqualToConstant: Self.minimumWidth)
         ])
 
@@ -322,6 +334,16 @@ final class CaptureChoiceHUD {
         guard !decided else { return }
         decided = true
         let action = onImage
+        dismiss()
+        if let action {
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.captureDismissalDelay) { action() }
+        }
+    }
+
+    @objc private func captureScroll() {
+        guard !decided else { return }
+        decided = true
+        let action = onScroll
         dismiss()
         if let action {
             DispatchQueue.main.asyncAfter(deadline: .now() + Self.captureDismissalDelay) { action() }
