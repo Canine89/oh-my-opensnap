@@ -6,18 +6,19 @@
     <description>oh-my-opensnap 업데이트</description>
     <language>ko</language>
     <item>
-      <title>1.0.102</title>
-      <pubDate>일, 06 12월 2026 15:10:09 +0000</pubDate>
-      <sparkle:version>103</sparkle:version>
-      <sparkle:shortVersionString>1.0.102</sparkle:shortVersionString>
+      <title>1.0.103</title>
+      <pubDate>일, 06 12월 2026 22:48:11 +0000</pubDate>
+      <sparkle:version>104</sparkle:version>
+      <sparkle:shortVersionString>1.0.103</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-      <description><![CDATA[<h2>oh-my-opensnap 1.0.102</h2>
+      <description><![CDATA[<h2>oh-my-opensnap 1.0.103</h2>
 <ul>
-<li>스크롤 캡처에서 브라우저의 링크 주소 말풍선과 스크롤바가 이음새마다 선처럼 찍히던 문제 수정</li>
-<li>빠르게 스크롤하거나 위로 되돌아가거나 페이지 끝에서 튕길 때 같은 구간이 반복되거나 글자가 반쯤 잘려 겹치던 문제 수정</li>
-<li>초당 캡처 프레임을 두 배로 늘려 빠른 스크롤도 더 잘 따라가고, 너무 빨라 위치를 놓치면 엉뚱한 화면을 붙이지 않고 "조금 위로 올렸다가 천천히 내려 주세요"로 안내</li>
+<li>스크롤 캡처 시작 시 캡처 대상 브라우저 창을 자동으로 전면 활성화해 트랙패드·휠·키보드 스크롤이 즉시 반응하도록 개선</li>
+<li>손쉬운 사용 권한이 허용된 환경에서는 "스크롤(S)"을 누르면 부드러운 연속 펄스 자동 스크롤이 바로 시작되어 페이지 끝까지 자동으로 캡처하고 바닥에서 자동 정지 (진행 중 언제든 "자동 중지"로 수동 전환 가능, 진행 HUD 위를 피해 브라우저 본문으로 정확히 스크롤 전달)</li>
+<li>넓은 흰 여백 문서 페이지에서 텍스트 줄 이동을 놓치거나 단순 여백을 고정 헤더·푸터로 오인해 위치를 잃던 문제 해결</li>
+<li>화면에 고정 사이드바·플로팅 위젯·배너가 떠 있는 웹페이지에서도 고정 UI 픽셀을 자동 마스킹하고 2D 정적 마스크·NCC 폴백으로 정확히 이어 붙이도록 개선</li>
 </ul>]]></description>
-      <enclosure url="https://raw.githubusercontent.com/Canine89/oh-my-opensnap/main/updates/oh-my-opensnap-1.0.102.zip" type="application/octet-stream" sparkle:edSignature="2XViutzrLFuvaXImwgwK3oPq9sKBN3kJ/QMvL7mCKCaZ0hLj2aueuY7mgmvVRL1B8uihkWScantd3owaNAuuAQ==" length="5370529" />
+      <enclosure url="https://raw.githubusercontent.com/Canine89/oh-my-opensnap/main/updates/oh-my-opensnap-1.0.103.zip" type="application/octet-stream" sparkle:edSignature="FMhV56F5GpowvDSGfIwtOagNK66oXD7LGl+eWM0LbPlpmNqPOmxO8WTr5HDLPXeJs5353XsYJFVdNtQHxMGvBQ==" length="5379257" />
     </item>
   </channel>
 </rss>
