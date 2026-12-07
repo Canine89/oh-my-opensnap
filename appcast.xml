@@ -6,19 +6,19 @@
     <description>oh-my-opensnap 업데이트</description>
     <language>ko</language>
     <item>
-      <title>1.0.103</title>
-      <pubDate>일, 06 12월 2026 22:48:11 +0000</pubDate>
-      <sparkle:version>104</sparkle:version>
-      <sparkle:shortVersionString>1.0.103</sparkle:shortVersionString>
+      <title>1.0.104</title>
+      <pubDate>월, 07 12월 2026 00:18:07 +0000</pubDate>
+      <sparkle:version>105</sparkle:version>
+      <sparkle:shortVersionString>1.0.104</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-      <description><![CDATA[<h2>oh-my-opensnap 1.0.103</h2>
+      <description><![CDATA[<h2>oh-my-opensnap 1.0.104</h2>
 <ul>
-<li>스크롤 캡처 시작 시 캡처 대상 브라우저 창을 자동으로 전면 활성화해 트랙패드·휠·키보드 스크롤이 즉시 반응하도록 개선</li>
-<li>손쉬운 사용 권한이 허용된 환경에서는 "스크롤(S)"을 누르면 부드러운 연속 펄스 자동 스크롤이 바로 시작되어 페이지 끝까지 자동으로 캡처하고 바닥에서 자동 정지 (진행 중 언제든 "자동 중지"로 수동 전환 가능, 진행 HUD 위를 피해 브라우저 본문으로 정확히 스크롤 전달)</li>
-<li>넓은 흰 여백 문서 페이지에서 텍스트 줄 이동을 놓치거나 단순 여백을 고정 헤더·푸터로 오인해 위치를 잃던 문제 해결</li>
-<li>화면에 고정 사이드바·플로팅 위젯·배너가 떠 있는 웹페이지에서도 고정 UI 픽셀을 자동 마스킹하고 2D 정적 마스크·NCC 폴백으로 정확히 이어 붙이도록 개선</li>
+<li>스크롤 캡처 시 반복 카드·목록 레이아웃이나 스크롤 도중 새로 나타나는 지연 고정 헤더(예: GitHub README 바)에서 같은 구간이 이중으로 캡처되거나 건너뛰어지던 문제 해결</li>
+<li>애매한 반복 패턴 매칭 시 2D 폴백으로 억지 이어붙이기를 하지 않고, 2D 폴백에도 2등 후보 점수 마진 검증을 추가해 오매칭 원천 차단</li>
+<li>자동 스크롤 1사이클 이동량을 브라우저 가속 폭주 없이 보수적으로 제어해 프레임 겹침(75% 이상)을 안정적으로 유지하고, 페이지 끝 도달 시 완료 대기 상태를 초록 표시등으로 명확히 안내</li>
+<li>스크롤 캡처 진행 HUD에서 세로로 길어지며 깜빡이던 썸네일 미리보기를 제거하고, 녹화 HUD와 통일된 컴팩트 컨트롤 바로 개선해 화면 가림과 30fps 렌더링 부하 절감</li>
 </ul>]]></description>
-      <enclosure url="https://raw.githubusercontent.com/Canine89/oh-my-opensnap/main/updates/oh-my-opensnap-1.0.103.zip" type="application/octet-stream" sparkle:edSignature="FMhV56F5GpowvDSGfIwtOagNK66oXD7LGl+eWM0LbPlpmNqPOmxO8WTr5HDLPXeJs5353XsYJFVdNtQHxMGvBQ==" length="5379257" />
+      <enclosure url="https://raw.githubusercontent.com/Canine89/oh-my-opensnap/main/updates/oh-my-opensnap-1.0.104.zip" type="application/octet-stream" sparkle:edSignature="ulyYtOjsxeQ+nnH9p9eBdKlobSEUAM1fmVFZ6gwCPEhzccquJ4dqgCB2s/hjsUzNs9FQgbffzKjZoLkpwDGvCA==" length="5381852" />
     </item>
   </channel>
 </rss>
