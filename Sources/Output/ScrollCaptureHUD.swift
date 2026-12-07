@@ -1,17 +1,16 @@
 import AppKit
 
-/// 스크롤 캡처 진행 중 떠 있는 제어 + 실시간 미리보기 HUD.
-/// 캡처 영역 옆에 배치되어 사용자가 아래로 스크롤할 때 이어 붙는 결과를 바로 확인하고
-/// 자동 스크롤 전환 · 완료 · 취소를 제어할 수 있다.
+/// 스크롤 캡처 진행 중 떠 있는 컴팩트 제어 HUD.
+/// 캡처 영역을 가리지 않도록 작고 안정적인 컨트롤 바 형태로 현재 픽셀 크기·진행 상태와
+/// 자동 스크롤 전환 · 완료 · 취소를 제공한다.
 @MainActor
 final class ScrollCaptureHUD {
     private let panel: ScrollCapturePanel
     private let container: HUDSurfaceView
+    private let statusDot = NSView()
     private let titleLabel = NSTextField(labelWithString: loc("Scroll Capture", "스크롤 캡처"))
     private let sizeLabel = NSTextField(labelWithString: "")
     private let statusLabel = NSTextField(wrappingLabelWithString: "")
-    private let previewFrame = NSView()
-    private let previewImageView = NSImageView()
     private let autoScrollButton: HUDButton
     private let finishButton: HUDButton
     private let cancelButton: HUDButton
@@ -23,8 +22,7 @@ final class ScrollCaptureHUD {
     /// 자동 스크롤 커서 배치가 HUD 위를 피할 수 있도록 현재 패널의 AppKit 화면 프레임을 노출한다.
     var frameInScreen: CGRect { panel.frame }
 
-    private static let panelWidth: CGFloat = 292
-    private static let previewHeight: CGFloat = 216
+    private static let minimumWidth: CGFloat = 356
 
     init(anchorScreenRect: CGRect,
          onToggleAutoScroll: @escaping () -> Void,
@@ -47,7 +45,7 @@ final class ScrollCaptureHUD {
                                  symbol: nil,
                                  keyHint: "Esc")
 
-        container = HUDSurfaceView(frame: NSRect(x: 0, y: 0, width: Self.panelWidth, height: 360))
+        container = HUDSurfaceView(frame: NSRect(x: 0, y: 0, width: Self.minimumWidth, height: 112))
         panel = ScrollCapturePanel(contentRect: container.frame,
                                    styleMask: [.borderless, .nonactivatingPanel],
                                    backing: .buffered,
@@ -79,31 +77,37 @@ final class ScrollCaptureHUD {
 
     func update(pixelWidth: Int,
                 pixelHeight: Int,
-                preview: CGImage?,
                 hint: String,
                 isAutoScrolling: Bool,
+                isReachedEnd: Bool = false,
                 isWarning: Bool = false) {
+        titleLabel.stringValue = isAutoScrolling
+            ? loc("Auto Scrolling", "자동 스크롤 중")
+            : (isReachedEnd ? loc("Ready to Save", "캡처 완료 대기") : loc("Scroll Capture", "스크롤 캡처"))
         sizeLabel.stringValue = "\(pixelWidth) × \(pixelHeight) px"
         statusLabel.stringValue = hint
-        statusLabel.textColor = isWarning ? .systemOrange : NSColor.white.withAlphaComponent(0.75)
-        if let preview {
-            previewImageView.image = NSImage(cgImage: preview,
-                                             size: NSSize(width: preview.width, height: preview.height))
-        }
-        autoScrollButton.title = isAutoScrolling ? loc("Stop Auto", "자동 중지") : loc("Auto Scroll", "자동 스크롤")
-    }
+        statusLabel.textColor = isWarning ? .systemOrange : NSColor.white.withAlphaComponent(0.76)
 
-    func updatePreview(_ preview: CGImage) {
-        previewImageView.image = NSImage(cgImage: preview,
-                                         size: NSSize(width: preview.width, height: preview.height))
+        if isWarning {
+            statusDot.layer?.backgroundColor = NSColor.systemOrange.cgColor
+        } else if isReachedEnd {
+            statusDot.layer?.backgroundColor = NSColor.systemGreen.cgColor
+        } else if isAutoScrolling {
+            statusDot.layer?.backgroundColor = Brand.red.cgColor
+        } else {
+            statusDot.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.65).cgColor
+        }
+
+        autoScrollButton.title = isAutoScrolling ? loc("Stop Auto", "자동 중지") : loc("Auto Scroll", "자동 스크롤")
     }
 
     func setFinishing() {
         finishButton.isEnabled = false
         autoScrollButton.isEnabled = false
         cancelButton.isEnabled = false
-        statusLabel.stringValue = loc("Stitching image…", "이미지 합성 중…")
-        statusLabel.textColor = NSColor.white.withAlphaComponent(0.75)
+        titleLabel.stringValue = loc("Saving…", "저장 중…")
+        statusLabel.stringValue = loc("Stitching final image…", "최종 이미지 합성 중…")
+        statusLabel.textColor = NSColor.white.withAlphaComponent(0.76)
     }
 
     func dismiss() {
@@ -131,47 +135,39 @@ final class ScrollCaptureHUD {
     }
 
     private func buildContent() {
-        let icon = NSImageView()
-        let symbolConfig = NSImage.SymbolConfiguration(pointSize: 13, weight: .semibold)
-        icon.image = NSImage(systemSymbolName: "arrow.up.and.down.text.horizontal", accessibilityDescription: nil)?
-            .withSymbolConfiguration(symbolConfig)
-        icon.contentTintColor = Brand.red
-        icon.setContentHuggingPriority(.required, for: .horizontal)
+        statusDot.translatesAutoresizingMaskIntoConstraints = false
+        statusDot.wantsLayer = true
+        statusDot.layer?.cornerRadius = 4.5
+        statusDot.layer?.backgroundColor = Brand.red.cgColor
 
         titleLabel.font = .systemFont(ofSize: 12.5, weight: .semibold)
         titleLabel.textColor = .white
         titleLabel.setContentHuggingPriority(.required, for: .horizontal)
 
         sizeLabel.font = .monospacedDigitSystemFont(ofSize: 11.5, weight: .semibold)
-        sizeLabel.textColor = NSColor.white.withAlphaComponent(0.85)
+        sizeLabel.textColor = NSColor.white.withAlphaComponent(0.88)
         sizeLabel.alignment = .right
+        sizeLabel.setContentHuggingPriority(.required, for: .horizontal)
 
         let spacer = NSView()
         spacer.setContentHuggingPriority(NSLayoutConstraint.Priority(1), for: .horizontal)
 
-        let header = NSStackView(views: [icon, titleLabel, spacer, sizeLabel])
+        let header = NSStackView(views: [statusDot, titleLabel, spacer, sizeLabel])
         header.orientation = .horizontal
         header.alignment = .centerY
-        header.spacing = 6
+        header.spacing = 7
         header.translatesAutoresizingMaskIntoConstraints = false
 
-        previewFrame.wantsLayer = true
-        previewFrame.layer?.backgroundColor = NSColor(white: 0.05, alpha: 0.82).cgColor
-        previewFrame.layer?.cornerRadius = Brand.innerCornerRadius
-        previewFrame.layer?.borderColor = NSColor.white.withAlphaComponent(0.10).cgColor
-        previewFrame.layer?.borderWidth = 1
-        previewFrame.translatesAutoresizingMaskIntoConstraints = false
-
-        previewImageView.imageScaling = .scaleProportionallyUpOrDown
-        previewImageView.imageAlignment = .alignCenter
-        previewImageView.translatesAutoresizingMaskIntoConstraints = false
-        previewFrame.addSubview(previewImageView)
-
-        statusLabel.font = .systemFont(ofSize: 11, weight: .medium)
-        statusLabel.textColor = NSColor.white.withAlphaComponent(0.75)
-        statusLabel.alignment = .center
+        statusLabel.font = .systemFont(ofSize: 11.5, weight: .medium)
+        statusLabel.textColor = NSColor.white.withAlphaComponent(0.76)
+        statusLabel.alignment = .left
         statusLabel.maximumNumberOfLines = 2
         statusLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        let divider = NSView()
+        divider.translatesAutoresizingMaskIntoConstraints = false
+        divider.wantsLayer = true
+        divider.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.10).cgColor
 
         autoScrollButton.target = self
         autoScrollButton.action = #selector(toggleAutoScrollAction)
@@ -184,78 +180,69 @@ final class ScrollCaptureHUD {
         cancelButton.target = self
         cancelButton.action = #selector(cancelAction)
         cancelButton.toolTip = loc("Cancel scroll capture (Esc)", "스크롤 캡처 취소 (Esc)")
+        cancelButton.setContentHuggingPriority(.required, for: .horizontal)
 
-        let topActions = NSStackView(views: [autoScrollButton, finishButton])
-        topActions.orientation = .horizontal
-        topActions.distribution = .fillEqually
-        topActions.spacing = 8
-        topActions.translatesAutoresizingMaskIntoConstraints = false
-
-        let cancelRow = NSStackView(views: [cancelButton])
-        cancelRow.orientation = .horizontal
-        cancelRow.alignment = .centerY
-        cancelRow.translatesAutoresizingMaskIntoConstraints = false
+        let actions = NSStackView(views: [autoScrollButton, finishButton, cancelButton])
+        actions.orientation = .horizontal
+        actions.alignment = .centerY
+        actions.spacing = 8
+        actions.setCustomSpacing(6, after: finishButton)
+        actions.translatesAutoresizingMaskIntoConstraints = false
 
         container.addSubview(header)
-        container.addSubview(previewFrame)
         container.addSubview(statusLabel)
-        container.addSubview(topActions)
-        container.addSubview(cancelRow)
+        container.addSubview(divider)
+        container.addSubview(actions)
 
         let pad: CGFloat = 12
         NSLayoutConstraint.activate([
-            header.topAnchor.constraint(equalTo: container.topAnchor, constant: 12),
-            header.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: pad),
-            header.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -pad),
+            statusDot.widthAnchor.constraint(equalToConstant: 9),
+            statusDot.heightAnchor.constraint(equalToConstant: 9),
 
-            previewFrame.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 10),
-            previewFrame.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: pad),
-            previewFrame.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -pad),
-            previewFrame.heightAnchor.constraint(equalToConstant: Self.previewHeight),
+            header.topAnchor.constraint(equalTo: container.topAnchor, constant: 11),
+            header.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: pad + 2),
+            header.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -(pad + 2)),
 
-            previewImageView.topAnchor.constraint(equalTo: previewFrame.topAnchor, constant: 6),
-            previewImageView.bottomAnchor.constraint(equalTo: previewFrame.bottomAnchor, constant: -6),
-            previewImageView.leadingAnchor.constraint(equalTo: previewFrame.leadingAnchor, constant: 6),
-            previewImageView.trailingAnchor.constraint(equalTo: previewFrame.trailingAnchor, constant: -6),
+            statusLabel.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 5),
+            statusLabel.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: pad + 2),
+            statusLabel.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -(pad + 2)),
 
-            statusLabel.topAnchor.constraint(equalTo: previewFrame.bottomAnchor, constant: 8),
-            statusLabel.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: pad),
-            statusLabel.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -pad),
+            divider.topAnchor.constraint(equalTo: statusLabel.bottomAnchor, constant: 9),
+            divider.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: pad),
+            divider.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -pad),
+            divider.heightAnchor.constraint(equalToConstant: 1),
 
-            topActions.topAnchor.constraint(equalTo: statusLabel.bottomAnchor, constant: 10),
-            topActions.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: pad),
-            topActions.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -pad),
+            actions.topAnchor.constraint(equalTo: divider.bottomAnchor, constant: 10),
+            actions.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: pad),
+            actions.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -pad),
+            actions.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -11),
 
-            cancelRow.topAnchor.constraint(equalTo: topActions.bottomAnchor, constant: 4),
-            cancelRow.centerXAnchor.constraint(equalTo: container.centerXAnchor),
-            cancelRow.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -10),
-
-            container.widthAnchor.constraint(equalToConstant: Self.panelWidth)
+            container.widthAnchor.constraint(greaterThanOrEqualToConstant: Self.minimumWidth)
         ])
 
         panel.contentView = container
         container.layoutSubtreeIfNeeded()
         let size = container.fittingSize
-        panel.setContentSize(NSSize(width: max(Self.panelWidth, ceil(size.width)), height: ceil(size.height)))
+        panel.setContentSize(NSSize(width: max(Self.minimumWidth, ceil(size.width)), height: ceil(size.height)))
     }
 
     private func place(near anchor: CGRect) {
         let screen = NSScreen.screens.first { $0.frame.intersects(anchor) } ?? NSScreen.main ?? NSScreen.screens.first
         let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         let size = panel.frame.size
-        let gap: CGFloat = 14
+        let gap: CGFloat = 16
 
-        // 캡처 영역의 오른쪽 → 왼쪽 → 우하단 안쪽 순서로 본문을 덜 가리는 자리를 고른다.
-        let x: CGFloat
-        if anchor.maxX + gap + size.width <= visible.maxX - gap {
-            x = anchor.maxX + gap
-        } else if anchor.minX - gap - size.width >= visible.minX + gap {
-            x = anchor.minX - gap - size.width
+        // 캡처 영역 아래 중앙 → 위 중앙 → 안쪽 하단 중앙 순서로 녹화 HUD와 같은 익숙한 자리에 둔다.
+        var x = anchor.midX - size.width / 2
+        let y: CGFloat
+        if anchor.minY - gap - size.height >= visible.minY + gap {
+            y = anchor.minY - gap - size.height
+        } else if anchor.maxY + gap + size.height <= visible.maxY - gap {
+            y = anchor.maxY + gap
         } else {
-            x = visible.maxX - size.width - gap
+            y = visible.minY + 22
         }
-        var y = anchor.midY - size.height / 2
-        y = min(max(y, visible.minY + gap), visible.maxY - size.height - gap)
+        x = min(max(x, visible.minX + gap), visible.maxX - size.width - gap)
         panel.setFrame(NSRect(x: x, y: y, width: size.width, height: size.height), display: false)
     }
 

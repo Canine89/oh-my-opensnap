@@ -347,7 +347,116 @@ final class ScrollCaptureStitcherTests: XCTestCase {
         XCTAssertEqual(bad, [])
     }
 
+    /// 스크롤 도중 새로 나타나는 지연 Sticky Header(예: GitHub README 바)가 본문 중간에 이중으로 찍히면 안 된다.
+    func testDoesNotDuplicateDelayedStickyHeaderAppearingMidScroll() throws {
+        let width = 360
+        let viewportHeight = 400
+        let totalHeight = 1520
+        let delayedHeaderHeight = 64
+        let page = try makeDistinctivePage(width: width, height: totalHeight)
+
+        let stitcher = ScrollCaptureStitcher()
+        // 초반(0, 120)은 헤더 없음 → 240 이후부터 상단에 지연 Sticky Header 출현 + 큰 점프(280px) 포함
+        let offsets = [0, 120, 240, 380, 660, 800, 940, 1120]
+        for (idx, y) in offsets.enumerated() {
+            let showDelayedHeader = y >= 240
+            let frame = try makeFrame(from: page, scrollY: y, viewportHeight: viewportHeight) { ctx in
+                guard showDelayedHeader else { return }
+                // CGContext 좌하단 원점 → 상단 64px에 짙은 보라색 지연 Sticky Header
+                ctx.setFillColor(CGColor(srgbRed: 0.42, green: 0.10, blue: 0.58, alpha: 1))
+                ctx.fill(CGRect(x: 0, y: viewportHeight - delayedHeaderHeight, width: width, height: delayedHeaderHeight))
+                ctx.setFillColor(CGColor(srgbRed: 0.96, green: 0.96, blue: 0.98, alpha: 1))
+                ctx.fill(CGRect(x: 20, y: viewportHeight - delayedHeaderHeight + 22, width: 140, height: 18))
+            }
+            let result = stitcher.append(frame)
+            if idx == 0 {
+                XCTAssertEqual(result, .initialized(width: width, height: viewportHeight))
+            } else {
+                guard case .appended(let delta, _) = result else {
+                    XCTFail("지연 Sticky Header 프레임 \(idx) (y=\(y)) 매칭 실패: \(result)")
+                    return
+                }
+                XCTAssertEqual(delta, y - offsets[idx - 1], accuracy: 1)
+            }
+        }
+
+        XCTAssertEqual(stitcher.detectedHeaderHeight, 0, "초반에 헤더가 없었으므로 초기 헤더 높이는 0이어야 한다")
+        let stitched = try XCTUnwrap(stitcher.renderFinalImage())
+        XCTAssertEqual(stitched.height, totalHeight, accuracy: 2)
+        // 전 구간에서 보라색 지연 Sticky Header가 본문에 섞이지 않고 원본 페이지와 일치해야 한다.
+        let bad = try mismatchedRows(stitched, page, x: 180, rows: 0..<stitched.height)
+        XCTAssertEqual(bad, [], "지연 Sticky Header가 본문에 이중으로 찍힌 줄")
+    }
+
+    /// 85% 레이아웃이 동일한 반복 카드 리스트에서도 1칸 어긋난 오매칭으로 이중 캡처되지 않는다.
+    func testDoesNotDuplicateContentOnRepeatingCardList() throws {
+        let width = 420
+        let cardHeight = 160
+        let cardCount = 12
+        let totalHeight = cardHeight * cardCount
+        let viewportHeight = 460
+        let page = try makeRepeatingCardPage(width: width, cardHeight: cardHeight, cardCount: cardCount)
+
+        let stitcher = ScrollCaptureStitcher()
+        // 카드 높이(160px)와 비슷한 보폭을 섞어도 정확한 카드 위치에 맞춰 이어 붙어야 한다.
+        let offsets = [0, 120, 275, 435, 595, 760, 920, 1080, 1240, 1460]
+        for (idx, y) in offsets.enumerated() {
+            let frame = try XCTUnwrap(page.cropping(to: CGRect(x: 0, y: y, width: width, height: viewportHeight)))
+            let result = stitcher.append(frame)
+            if idx == 0 {
+                XCTAssertEqual(result, .initialized(width: width, height: viewportHeight))
+            } else {
+                guard case .appended(let delta, _) = result else {
+                    XCTFail("반복 카드 프레임 \(idx) (y=\(y)) 매칭 실패: \(result)")
+                    return
+                }
+                XCTAssertEqual(delta, y - offsets[idx - 1], accuracy: 1, "반복 카드 오매칭(이중 캡처 위험)")
+            }
+        }
+
+        let stitched = try XCTUnwrap(stitcher.renderFinalImage())
+        XCTAssertEqual(stitched.height, totalHeight, accuracy: 2)
+        let bad = try mismatchedRows(stitched, page, x: 140, rows: 0..<stitched.height)
+        XCTAssertEqual(bad, [], "반복 카드 리스트에서 이중 캡처 또는 누락된 줄")
+    }
+
     // MARK: - 테스트 페이지 생성 도우미
+
+    /// 외곽선·아바타·하단 버튼 바(약 85%)가 모두 동일하고 카드 제목 영역(약 15%)만 다른 반복 카드 페이지.
+    private func makeRepeatingCardPage(width: Int, cardHeight: Int, cardCount: Int) throws -> CGImage {
+        let totalHeight = cardHeight * cardCount
+        var pixels = [UInt8](repeating: 245, count: width * totalHeight * 4)
+        for i in 0..<(width * totalHeight) { pixels[i * 4 + 3] = 255 }
+
+        func fillRect(x: Int, y: Int, w: Int, h: Int, r: UInt8, g: UInt8, b: UInt8) {
+            for yy in max(0, y)..<min(totalHeight, y + h) {
+                for xx in max(0, x)..<min(width, x + w) {
+                    let o = (yy * width + xx) * 4
+                    pixels[o] = r; pixels[o + 1] = g; pixels[o + 2] = b; pixels[o + 3] = 255
+                }
+            }
+        }
+
+        for card in 0..<cardCount {
+            let top = card * cardHeight
+            // 동일한 흰 카드 박스 + 회색 테두리
+            fillRect(x: 24, y: top + 10, w: width - 48, h: cardHeight - 20, r: 255, g: 255, b: 255)
+            fillRect(x: 24, y: top + 10, w: width - 48, h: 2, r: 210, g: 214, b: 220)
+            fillRect(x: 24, y: top + cardHeight - 12, w: width - 48, h: 2, r: 210, g: 214, b: 220)
+            // 동일한 아바타 + 하단 메타/버튼 바 (카드의 대부분을 차지)
+            fillRect(x: 42, y: top + 24, w: 36, h: 36, r: 190, g: 200, b: 215)
+            fillRect(x: 42, y: top + 76, w: width - 104, h: 12, r: 226, g: 230, b: 236)
+            fillRect(x: 42, y: top + 98, w: width - 134, h: 12, r: 226, g: 230, b: 236)
+            fillRect(x: 42, y: top + 122, w: 72, h: 16, r: 215, g: 222, b: 232)
+            fillRect(x: 126, y: top + 122, w: 72, h: 16, r: 215, g: 222, b: 232)
+            // 카드마다 고유한 제목 바 (카드 높이의 ~12%만 차지)
+            let titleWidth = 60 + ((card * 47 + 23) % 180)
+            let titleX = 92 + ((card * 29) % 70)
+            let shade = UInt8(35 + (card * 13) % 90)
+            fillRect(x: titleX, y: top + 30, w: min(titleWidth, width - titleX - 42), h: 16, r: shade, g: shade, b: shade)
+        }
+        return try makeImage(width: width, height: totalHeight, pixels: pixels)
+    }
 
     /// 행마다 고유한 색상·가로 패턴이 들어간 가상 웹페이지 이미지를 생성한다.
     private func makeDistinctivePage(width: Int, height: Int,

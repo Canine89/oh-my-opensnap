@@ -38,7 +38,6 @@ final class ScrollCaptureController: NSObject, SCStreamOutput, SCStreamDelegate 
     private var noMatchStreak = 0
     private var lastPixelWidth = 0
     private var lastPixelHeight = 0
-    private var lastPreviewImage: CGImage?
 
     private var isFinishing = false
 
@@ -49,10 +48,6 @@ final class ScrollCaptureController: NSObject, SCStreamOutput, SCStreamDelegate 
                                                             qos: .userInteractive)
     nonisolated(unsafe) private var stitcher = ScrollCaptureStitcher()
     nonisolated(unsafe) private var activeSessionID = UUID()
-    /// 30fps 에서 매 프레임 미리보기를 다시 그리지 않도록 간격을 둔다(stitchQueue 전용).
-    nonisolated(unsafe) private var lastPreviewRenderTime: CFAbsoluteTime = 0
-    nonisolated(unsafe) private var previewIsStale = false
-    nonisolated(unsafe) private var previewCatchUpScheduled = false
 
     func start(display: SCDisplay,
                displayID: CGDirectDisplayID,
@@ -89,7 +84,6 @@ final class ScrollCaptureController: NSObject, SCStreamOutput, SCStreamDelegate 
         self.targetAppPID = targetAppPID
         self.lastPixelWidth = pixelW
         self.lastPixelHeight = pixelH
-        self.lastPreviewImage = nil
         self.noMatchStreak = 0
         self.isFinishing = false
         self.isAutoScrolling = false
@@ -101,8 +95,6 @@ final class ScrollCaptureController: NSObject, SCStreamOutput, SCStreamDelegate 
         stitchQueue.sync {
             self.activeSessionID = nextSession
             self.stitcher = ScrollCaptureStitcher(overlayEdgeWidth: overlayEdgeWidth)
-            self.lastPreviewRenderTime = 0
-            self.previewIsStale = false
         }
 
         do {
@@ -133,7 +125,6 @@ final class ScrollCaptureController: NSObject, SCStreamOutput, SCStreamDelegate 
         self.hud = hud
         hud.update(pixelWidth: pixelW,
                    pixelHeight: pixelH,
-                   preview: nil,
                    hint: loc("Scroll down slowly inside the frame", "영역 안에서 아래로 천천히 스크롤하세요"),
                    isAutoScrolling: false)
         hud.show()
@@ -225,7 +216,6 @@ final class ScrollCaptureController: NSObject, SCStreamOutput, SCStreamDelegate 
             stopAutoScroll()
             hud?.update(pixelWidth: lastPixelWidth,
                         pixelHeight: lastPixelHeight,
-                        preview: lastPreviewImage,
                         hint: loc("Auto scroll paused · scroll manually or press Done", "자동 스크롤 중지 · 직접 스크롤하거나 완료를 누르세요"),
                         isAutoScrolling: false)
             return
@@ -235,7 +225,6 @@ final class ScrollCaptureController: NSObject, SCStreamOutput, SCStreamDelegate 
             AccessibilityPermission.request()
             hud?.update(pixelWidth: lastPixelWidth,
                         pixelHeight: lastPixelHeight,
-                        preview: lastPreviewImage,
                         hint: loc("Allow Accessibility for auto scroll — manual scrolling works right away",
                                   "자동 스크롤은 손쉬운 사용 권한이 필요합니다 (수동 스크롤은 바로 가능)"),
                         isAutoScrolling: false,
@@ -255,12 +244,11 @@ final class ScrollCaptureController: NSObject, SCStreamOutput, SCStreamDelegate 
         didSendFirstAutoScroll = false
         hud?.update(pixelWidth: lastPixelWidth,
                     pixelHeight: lastPixelHeight,
-                    preview: lastPreviewImage,
                     hint: loc("Auto scrolling… press Stop or Done anytime", "자동 스크롤 중… 언제든 중지하거나 완료할 수 있습니다"),
                     isAutoScrolling: true)
 
         performAutoScrollCycle()
-        autoScrollTimer = Timer.scheduledTimer(withTimeInterval: 0.45, repeats: true) { [weak self] _ in
+        autoScrollTimer = Timer.scheduledTimer(withTimeInterval: 0.38, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.performAutoScrollCycle()
             }
@@ -284,14 +272,14 @@ final class ScrollCaptureController: NSObject, SCStreamOutput, SCStreamDelegate 
                 autoScrollUnchangedCycles = 0
             } else {
                 autoScrollUnchangedCycles += 1
-                // 4사이클(약 1.8초) 연속 높이가 늘지 않으면 페이지 끝으로 판단하고 멈춘다.
+                // 4사이클(약 1.5초) 연속 높이가 늘지 않으면 페이지 끝으로 판단하고 멈춘다.
                 if autoScrollUnchangedCycles >= 4 {
                     stopAutoScroll()
                     hud?.update(pixelWidth: lastPixelWidth,
                                 pixelHeight: lastPixelHeight,
-                                preview: lastPreviewImage,
                                 hint: loc("Reached the end · press Done to save", "페이지 끝에 도달했습니다 · 완료를 눌러 저장하세요"),
-                                isAutoScrolling: false)
+                                isAutoScrolling: false,
+                                isReachedEnd: true)
                     return
                 }
             }
@@ -310,11 +298,12 @@ final class ScrollCaptureController: NSObject, SCStreamOutput, SCStreamDelegate 
             CGWarpMouseCursorPosition(targetPoint)
         }
 
-        // 큰 단일 이벤트 대신 연속 플래그가 붙은 작은 펄스 여러 개로 나눠 쏘면
-        // Safari·Chrome·Electron 브라우저 모두에서 가속 폭주와 무시 없이 부드럽게 스크롤된다.
-        let totalStep = max(160, min(360, Int(captureRect.height * 0.34)))
-        let pulses = 8
-        let perPulse = Int32(max(12, totalStep / pulses))
+        // Safari 등 브라우저의 스크롤 가속으로 한 번에 화면 절반 이상 점프하면
+        // 반복 카드 오매칭이나 지연 Sticky 헤더 혼입 위험이 커지므로,
+        // 1사이클 이동량을 보수적으로 유지해 프레임 겹침(75%+)을 넉넉하게 확보한다.
+        let totalStep = max(64, min(132, Int(captureRect.height * 0.14)))
+        let pulses = 6
+        let perPulse = Int32(max(8, totalStep / pulses))
         let cycleSession = sessionID
 
         autoScrollQueue.async { [weak self] in
@@ -331,7 +320,7 @@ final class ScrollCaptureController: NSObject, SCStreamOutput, SCStreamDelegate 
                     wheel.post(tap: .cghidEventTap)
                 }
                 if i < pulses - 1 {
-                    Thread.sleep(forTimeInterval: 0.014)
+                    Thread.sleep(forTimeInterval: 0.020)
                 }
             }
         }
@@ -364,7 +353,6 @@ final class ScrollCaptureController: NSObject, SCStreamOutput, SCStreamDelegate 
         hud = nil
         regionOverlay?.dismiss()
         regionOverlay = nil
-        lastPreviewImage = nil
         targetAppPID = nil
         isActive = false
         isFinishing = false
@@ -386,49 +374,12 @@ final class ScrollCaptureController: NSObject, SCStreamOutput, SCStreamDelegate 
 
         let currentSession = activeSessionID
         let result = stitcher.append(frame)
-        // 30fps 로 들어오므로 미리보기는 0.12초 간격으로만 다시 그린다.
-        // 건너뛴 변화는 표시해 두었다가 다음 프레임(멈춘 뒤의 같은 화면 프레임 포함)에서 그린다.
-        switch result {
-        case .initialized, .appended, .reachedHeightLimit:
-            previewIsStale = true
-        case .unchanged, .noMatch, .sizeMismatch:
-            break
-        }
-        var preview: CGImage?
-        let now = CFAbsoluteTimeGetCurrent()
-        if previewIsStale, now - lastPreviewRenderTime >= 0.12 {
-            preview = stitcher.renderPreviewImage()
-            lastPreviewRenderTime = now
-            previewIsStale = false
-        } else if previewIsStale {
-            schedulePreviewCatchUp(session: currentSession)
-        }
         let width = stitcher.width
         let totalHeight = stitcher.totalHeight
 
         Task { @MainActor [weak self] in
             guard let self, self.isActive, !self.isFinishing, self.sessionID == currentSession else { return }
-            self.handleStitchResult(result, width: width, height: totalHeight, preview: preview)
-        }
-    }
-
-    /// 스크롤을 멈추면 화면이 그대로라 새 프레임이 오지 않을 수 있다. 밀린 미리보기를 잠시 뒤 한 번 그린다.
-    nonisolated private func schedulePreviewCatchUp(session: UUID) {
-        guard !previewCatchUpScheduled else { return }
-        previewCatchUpScheduled = true
-        stitchQueue.asyncAfter(deadline: .now() + 0.15) { [weak self] in
-            guard let self else { return }
-            self.previewCatchUpScheduled = false
-            guard self.activeSessionID == session, self.previewIsStale,
-                  let preview = self.stitcher.renderPreviewImage()
-            else { return }
-            self.previewIsStale = false
-            self.lastPreviewRenderTime = CFAbsoluteTimeGetCurrent()
-            Task { @MainActor [weak self] in
-                guard let self, self.isActive, !self.isFinishing, self.sessionID == session else { return }
-                self.lastPreviewImage = preview
-                self.hud?.updatePreview(preview)
-            }
+            self.handleStitchResult(result, width: width, height: totalHeight)
         }
     }
 
@@ -441,41 +392,34 @@ final class ScrollCaptureController: NSObject, SCStreamOutput, SCStreamDelegate 
 
     private func handleStitchResult(_ result: ScrollCaptureStitcher.AppendResult,
                                     width: Int,
-                                    height: Int,
-                                    preview: CGImage?) {
+                                    height: Int) {
         switch result {
         case .initialized(let w, let h):
             lastPixelWidth = w
             lastPixelHeight = h
-            lastPreviewImage = preview
             noMatchStreak = 0
             hud?.update(pixelWidth: w,
                         pixelHeight: h,
-                        preview: preview,
                         hint: loc("Scroll down slowly inside the frame", "영역 안에서 아래로 천천히 스크롤하세요"),
                         isAutoScrolling: isAutoScrolling)
         case .appended(_, let totalHeight):
             didReceiveScroll = true
             lastPixelWidth = width
             lastPixelHeight = totalHeight
-            if let preview { lastPreviewImage = preview }
             noMatchStreak = 0
             let hint = isAutoScrolling
                 ? loc("Auto scrolling… press Stop or Done anytime", "자동 스크롤 중… 언제든 중지하거나 완료할 수 있습니다")
                 : loc("Keep scrolling down · press Done when finished", "계속 아래로 스크롤 · 끝나면 완료를 누르세요")
             hud?.update(pixelWidth: width,
                         pixelHeight: totalHeight,
-                        preview: lastPreviewImage,
                         hint: hint,
                         isAutoScrolling: isAutoScrolling)
         case .reachedHeightLimit:
             lastPixelWidth = width
             lastPixelHeight = height
-            if let preview { lastPreviewImage = preview }
             stopAutoScroll()
             hud?.update(pixelWidth: width,
                         pixelHeight: height,
-                        preview: lastPreviewImage,
                         hint: loc("Maximum length reached · press Done to save", "최대 길이에 도달했습니다 · 완료를 눌러 저장하세요"),
                         isAutoScrolling: false,
                         isWarning: true)
@@ -484,17 +428,13 @@ final class ScrollCaptureController: NSObject, SCStreamOutput, SCStreamDelegate 
             if noMatchStreak >= 2 {
                 hud?.update(pixelWidth: lastPixelWidth,
                             pixelHeight: lastPixelHeight,
-                            preview: lastPreviewImage,
                             hint: loc("Lost track — scroll up a little, then down more slowly",
                                       "너무 빨라 위치를 놓쳤어요 · 조금 위로 올렸다가 천천히 내려 주세요"),
                             isAutoScrolling: isAutoScrolling,
                             isWarning: true)
             }
         case .unchanged, .sizeMismatch:
-            if let preview {
-                lastPreviewImage = preview
-                hud?.updatePreview(preview)
-            }
+            break
         }
     }
 
