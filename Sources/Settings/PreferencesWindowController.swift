@@ -10,6 +10,7 @@ final class PreferencesWindowController: NSObject, NSWindowDelegate {
     private var recordButton: NSButton?
     private var recordHint: NSTextField?
     private var launchAtLoginCheck: NSButton?
+    private var instantRedPenCheck: NSButton?
     private var permissionBanner: NSView?
     private var screenStatus: PermissionStatusRow?
     private var accessibilityStatus: PermissionStatusRow?
@@ -47,6 +48,8 @@ final class PreferencesWindowController: NSObject, NSWindowDelegate {
                                                name: .appLanguageDidChange, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(applicationDidResignActive),
                                                name: NSApplication.didResignActiveNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(refreshInstantRedPenState),
+                                               name: .instantRedPenModeDidChange, object: nil)
     }
 
     private func buildTabs() {
@@ -184,6 +187,17 @@ final class PreferencesWindowController: NSObject, NSWindowDelegate {
         let sound = checkbox(loc("Play sound on capture", "캡처 시 소리 재생"), on: Settings.shared.playSound, action: #selector(toggleSound(_:)))
         let openLibrary = checkbox(loc("Open library after capture", "캡처 후 라이브러리 자동으로 열기"),
                                    on: Settings.shared.openLibraryAfterCapture, action: #selector(toggleOpenLibrary(_:)))
+        let redPenCheck = NSButton(checkboxWithTitle: loc("Instant Red Pen mode after capture", "캡처 후 바로 빨간펜 자유모드"),
+                                   target: self, action: #selector(toggleInstantRedPen(_:)))
+        redPenCheck.state = Settings.shared.instantRedPenMode ? .on : .off
+        instantRedPenCheck = redPenCheck
+        let redPenHint = AppAppearance.secondaryText(loc("When checked, capturing immediately opens the editor with the red freehand pen ready so you can mark right away.", "체크하면 캡처하자마자 편집기가 열리고 빨간 자유 펜이 즉시 선택되어 마우스로 바로 표시할 수 있습니다."))
+        let redPenRow = NSStackView(views: [redPenCheck, redPenHint])
+        redPenRow.orientation = .vertical
+        redPenRow.alignment = .leading
+        redPenRow.spacing = 2
+        redPenHint.widthAnchor.constraint(equalTo: redPenRow.widthAnchor, constant: -20).isActive = true
+        redPenHint.leadingAnchor.constraint(equalTo: redPenRow.leadingAnchor, constant: 20).isActive = true
         let freeze = checkbox(loc("Freeze screen while capturing", "캡처 모드에서 화면 정지"),
                               detail: loc("Pick your area on a frozen snapshot of the screen and save exactly those pixels — even mid-video, the frame you aimed at is what you get.", "캡처 모드에 들어간 순간의 화면에서 영역을 고르고, 그 화면을 그대로 저장합니다. 영상이 재생 중이어도 조준한 프레임이 저장됩니다."),
                               on: Settings.shared.freezeScreenDuringCapture, action: #selector(toggleFreezeScreen(_:)))
@@ -191,7 +205,7 @@ final class PreferencesWindowController: NSObject, NSWindowDelegate {
         launch.state = LaunchAtLoginController.isEnabled ? .on : .off
         launchAtLoginCheck = launch
 
-        return pane([banner, languageRow, shortcutRow, usage, sound, openLibrary, freeze, launch], spacing: 12)
+        return pane([banner, languageRow, shortcutRow, usage, sound, openLibrary, redPenRow, freeze, launch], spacing: 12)
     }
 
     // MARK: 저장
@@ -420,6 +434,14 @@ final class PreferencesWindowController: NSObject, NSWindowDelegate {
 
     @objc private func toggleOpenLibrary(_ sender: NSButton) {
         Settings.shared.openLibraryAfterCapture = (sender.state == .on)
+    }
+
+    @objc private func toggleInstantRedPen(_ sender: NSButton) {
+        Settings.shared.instantRedPenMode = (sender.state == .on)
+    }
+
+    @objc private func refreshInstantRedPenState() {
+        instantRedPenCheck?.state = Settings.shared.instantRedPenMode ? .on : .off
     }
 
     @objc private func toggleFreezeScreen(_ sender: NSButton) {

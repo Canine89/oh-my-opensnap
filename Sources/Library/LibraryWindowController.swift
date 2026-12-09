@@ -35,7 +35,7 @@ final class LibraryWindowController: NSObject, NSWindowDelegate, NSCollectionVie
 
     // 편집 도구 (세그먼트 인덱스 → 도구). 두 그룹으로 나눠 "이미지를 자르는 것"과 "위에 그리는 것"을 구분한다.
     private let editTools: [EditorImageView.Tool] = [.none, .crop, .cutHorizontal, .cutVertical]
-    private let annotateTools: [EditorImageView.Tool] = [.number, .text, .callout, .arrow, .rectangle, .ellipse, .mosaic]
+    private let annotateTools: [EditorImageView.Tool] = [.pen, .number, .text, .callout, .arrow, .rectangle, .ellipse, .mosaic]
 
     /// 날짜별 섹션(오늘 / 어제 / 최근 7일 / 이전).
     private struct Section {
@@ -44,13 +44,15 @@ final class LibraryWindowController: NSObject, NSWindowDelegate, NSCollectionVie
     }
     private var sections: [Section] = []
     private var styleControls: NSView?
+    private var redPenModeControl: NSView?
+    private let redPenCheckbox = NSButton(checkboxWithTitle: "", target: nil, action: nil)
     /// »(더보기) 메뉴 안에 들어가는 스타일 컨트롤 사본. 툴바 것과 값을 서로 맞춘다.
     private let menuColorWell = NSColorWell()
     private let menuWidthSlider = NSSlider()
     private let menuWidthLabel = NSTextField(labelWithString: "")
     private var menuStyleView: NSView?
     private static let toolShortcuts: [String: EditorImageView.Tool] = [
-        "v": .none, "c": .crop, "n": .number, "t": .text, "b": .callout,
+        "v": .none, "c": .crop, "p": .pen, "n": .number, "t": .text, "b": .callout,
         "a": .arrow, "r": .rectangle, "o": .ellipse, "m": .mosaic
     ]
     private var selectedItem: LibraryItem?
@@ -73,6 +75,7 @@ final class LibraryWindowController: NSObject, NSWindowDelegate, NSCollectionVie
     private enum ToolbarID {
         static let editTools = NSToolbarItem.Identifier("editTools")
         static let annotateTools = NSToolbarItem.Identifier("annotateTools")
+        static let redPenMode = NSToolbarItem.Identifier("redPenMode")
         static let style = NSToolbarItem.Identifier("style")
         static let undo = NSToolbarItem.Identifier("undo")
         static let redo = NSToolbarItem.Identifier("redo")
@@ -84,10 +87,12 @@ final class LibraryWindowController: NSObject, NSWindowDelegate, NSCollectionVie
 
     /// 캡처 직후 호출: 창을 (숨겨져 있었다면 다시) 띄우고, 방금 저장된 최신 항목을 선택해 보여준다.
     private var requestedSelection: URL?
+    private var activateRedPenPending = false
     private var previewGeneration = 0
 
-    func showWindow(selecting url: URL) {
+    func showWindow(selecting url: URL, activateRedPen: Bool = false) {
         requestedSelection = url
+        activateRedPenPending = activateRedPen
         selectLatestPending = false
         showWindow()
     }
@@ -248,7 +253,11 @@ final class LibraryWindowController: NSObject, NSWindowDelegate, NSCollectionVie
         NotificationCenter.default.removeObserver(self, name: .appLanguageDidChange, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(languageChanged),
                                                name: .appLanguageDidChange, object: nil)
+        NotificationCenter.default.removeObserver(self, name: .instantRedPenModeDidChange, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(syncRedPenToggle),
+                                               name: .instantRedPenModeDidChange, object: nil)
         syncToolControl(to: editorView.tool)
+        syncRedPenToggle()
     }
 
     /// 언어가 바뀌면 창을 허물고 새 언어로 다시 짓는다. 열려 있었다면 그대로 다시 연다.
@@ -271,10 +280,12 @@ final class LibraryWindowController: NSObject, NSWindowDelegate, NSCollectionVie
         }
         NotificationCenter.default.removeObserver(self, name: .libraryDidChange, object: nil)
         NotificationCenter.default.removeObserver(self, name: .hotkeyChanged, object: nil)
+        NotificationCenter.default.removeObserver(self, name: .instantRedPenModeDidChange, object: nil)
         self.window = nil
         previewContainer = nil
         splitViewController = nil
         styleControls = nil
+        redPenModeControl = nil
         if wasVisible { showWindow() }
     }
 
@@ -550,6 +561,32 @@ final class LibraryWindowController: NSObject, NSWindowDelegate, NSCollectionVie
         return row
     }
 
+    /// 캡처하자마자 빨간 자유 펜으로 바로 표시하는 모드 토글 버튼(체크박스).
+    private func buildRedPenModeControl() -> NSView {
+        redPenCheckbox.title = loc("Red Pen", "바로 빨간펜")
+        redPenCheckbox.font = .systemFont(ofSize: 11.5, weight: .medium)
+        redPenCheckbox.controlSize = .small
+        redPenCheckbox.target = self
+        redPenCheckbox.action = #selector(redPenToggleChanged(_:))
+        redPenCheckbox.state = Settings.shared.instantRedPenMode ? .on : .off
+        redPenCheckbox.toolTip = loc("When checked, capturing opens the editor with the red freehand pen ready right away",
+                                     "체크하면 캡처하자마자 빨간 자유 펜이 즉시 켜져 마우스로 바로 표시할 수 있습니다")
+
+        let iconConfig = NSImage.SymbolConfiguration(pointSize: 12, weight: .semibold)
+            .applying(NSImage.SymbolConfiguration(paletteColors: [Brand.red]))
+        let iconImage = NSImage(systemSymbolName: "pencil.tip", accessibilityDescription: nil)?
+            .withSymbolConfiguration(iconConfig)
+        iconImage?.isTemplate = false
+        let icon = NSImageView(image: iconImage ?? NSImage())
+
+        let row = NSStackView(views: [redPenCheckbox, icon])
+        row.orientation = .horizontal
+        row.alignment = .centerY
+        row.spacing = 4
+        row.edgeInsets = NSEdgeInsets(top: 0, left: 8, bottom: 0, right: 8)
+        return row
+    }
+
     private func updateWidthLabel() {
         widthLabel.stringValue = "\(Int(editorView.strokeWidth))px"
         menuWidthLabel.stringValue = widthLabel.stringValue
@@ -558,7 +595,7 @@ final class LibraryWindowController: NSObject, NSWindowDelegate, NSCollectionVie
     // MARK: 툴바
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
         [.toggleSidebar, .sidebarTrackingSeparator,
-         ToolbarID.editTools, ToolbarID.annotateTools, ToolbarID.style, ToolbarID.undo, ToolbarID.redo,
+         ToolbarID.editTools, ToolbarID.annotateTools, ToolbarID.redPenMode, ToolbarID.style, ToolbarID.undo, ToolbarID.redo,
          .flexibleSpace,
          ToolbarID.copy, ToolbarID.save, ToolbarID.reveal, ToolbarID.delete]
     }
@@ -581,9 +618,12 @@ final class LibraryWindowController: NSObject, NSWindowDelegate, NSCollectionVie
             return viewItem(itemIdentifier, view: editToolControl, label: loc("Edit", "편집"))
         case ToolbarID.annotateTools:
             configure(annotateToolControl,
-                      symbols: ["1.circle", "textformat", "text.bubble", "arrow.up.right", "rectangle", "circle", "checkerboard.rectangle"],
-                      tips: [loc("Numbers ➊–➒ (N · click)", "번호 ➊–➒ (N · 클릭)"), loc("Text (T · click, then type)", "텍스트 (T · 클릭 후 입력)"), loc("Callout (B · drag from the point of interest)", "말풍선 (B · 가리킬 곳에서 드래그)"), loc("Arrow (A · ⇧ snaps to 45°)", "화살표 (A · ⇧ 45° 스냅)"), loc("Rectangle (R · ⇧ square)", "사각형 (R · ⇧ 정사각형)"), loc("Ellipse (O · ⇧ circle)", "원 (O · ⇧ 정원)"), loc("Mosaic (M · drag)", "모자이크 (M · 드래그)")])
+                      symbols: ["pencil.tip", "1.circle", "textformat", "text.bubble", "arrow.up.right", "rectangle", "circle", "checkerboard.rectangle"],
+                      tips: [loc("Freehand Pen (P · drag to draw freely)", "자유 펜 (P · 드래그로 자유롭게 표시)"), loc("Numbers ➊–➒ (N · click)", "번호 ➊–➒ (N · 클릭)"), loc("Text (T · click, then type)", "텍스트 (T · 클릭 후 입력)"), loc("Callout (B · drag from the point of interest)", "말풍선 (B · 가리킬 곳에서 드래그)"), loc("Arrow (A · ⇧ snaps to 45°)", "화살표 (A · ⇧ 45° 스냅)"), loc("Rectangle (R · ⇧ square)", "사각형 (R · ⇧ 정사각형)"), loc("Ellipse (O · ⇧ circle)", "원 (O · ⇧ 정원)"), loc("Mosaic (M · drag)", "모자이크 (M · 드래그)")])
             return viewItem(itemIdentifier, view: annotateToolControl, label: loc("Annotate", "주석"))
+        case ToolbarID.redPenMode:
+            if redPenModeControl == nil { redPenModeControl = buildRedPenModeControl() }
+            return viewItem(itemIdentifier, view: redPenModeControl!, label: loc("Red Pen Mode", "빨간펜 모드"))
         case ToolbarID.style:
             if styleControls == nil { styleControls = buildStyleControls() }
             return viewItem(itemIdentifier, view: styleControls!, label: loc("Style", "스타일"))
@@ -647,6 +687,7 @@ final class LibraryWindowController: NSObject, NSWindowDelegate, NSCollectionVie
             toolEntry(loc("Cut Horizontal Strip", "가로 띠 잘라내기"), .cutHorizontal)
             toolEntry(loc("Cut Vertical Strip", "세로 띠 잘라내기"), .cutVertical)
         case ToolbarID.annotateTools:
+            toolEntry(loc("Freehand Pen", "자유 펜") + "  P", .pen)
             toolEntry(loc("Numbers", "번호") + "  N", .number)
             toolEntry(loc("Text", "텍스트") + "  T", .text)
             toolEntry(loc("Callout", "말풍선") + "  B", .callout)
@@ -654,6 +695,12 @@ final class LibraryWindowController: NSObject, NSWindowDelegate, NSCollectionVie
             toolEntry(loc("Rectangle", "사각형") + "  R", .rectangle)
             toolEntry(loc("Ellipse", "원") + "  O", .ellipse)
             toolEntry(loc("Mosaic", "모자이크") + "  M", .mosaic)
+        case ToolbarID.redPenMode:
+            let item = NSMenuItem(title: loc("Instant Red Pen Mode", "캡처 후 바로 빨간펜"),
+                                  action: #selector(toggleRedPenFromMenu),
+                                  keyEquivalent: "")
+            item.target = self
+            return item
         case ToolbarID.style:
             // 스타일은 메뉴 항목 목록이 아니라 툴바에 있던 색상 웰 + 굵기 슬라이더를 그대로 보여 준다.
             let entry = NSMenuItem(title: label, action: nil, keyEquivalent: "")
@@ -670,7 +717,7 @@ final class LibraryWindowController: NSObject, NSWindowDelegate, NSCollectionVie
 
     /// 더보기 메뉴의 tag ↔ 도구 매핑 (편집 도구 + 주석 도구 순서).
     private static let menuTools: [EditorImageView.Tool] = [.none, .crop, .cutHorizontal, .cutVertical,
-                                                            .number, .text, .callout, .arrow, .rectangle, .ellipse, .mosaic]
+                                                            .pen, .number, .text, .callout, .arrow, .rectangle, .ellipse, .mosaic]
 
     @objc private func selectToolFromMenu(_ sender: NSMenuItem) {
         guard Self.menuTools.indices.contains(sender.tag) else { return }
@@ -727,6 +774,9 @@ final class LibraryWindowController: NSObject, NSWindowDelegate, NSCollectionVie
             let isCurrent = Self.menuTools.indices.contains(menuItem.tag) && Self.menuTools[menuItem.tag] == editorView.tool
             menuItem.state = isCurrent ? .on : .off
             return hasImage
+        case #selector(toggleRedPenFromMenu):
+            menuItem.state = Settings.shared.instantRedPenMode ? .on : .off
+            return true
         case #selector(undoEdit):
             return hasImage && editorView.canUndo
         case #selector(redoEdit):
@@ -958,6 +1008,10 @@ final class LibraryWindowController: NSObject, NSWindowDelegate, NSCollectionVie
             case .success(let (image, annotations, assets)):
                 self.editorView.image = image
                 if let annotations { self.editorView.restoreAnnotations(from: annotations, assets: assets) }
+                if self.activateRedPenPending {
+                    self.activateRedPenPending = false
+                    self.activateRedPenTool()
+                }
             case .failure(let error):
                 OperationErrorPresenter.show(error, action: loc("Could not open the image", "이미지를 열지 못했습니다"))
             }
@@ -1062,6 +1116,34 @@ final class LibraryWindowController: NSObject, NSWindowDelegate, NSCollectionVie
     private func syncToolControl(to tool: EditorImageView.Tool) {
         editToolControl.selectedSegment = editTools.firstIndex(of: tool) ?? -1
         annotateToolControl.selectedSegment = annotateTools.firstIndex(of: tool) ?? -1
+    }
+
+    @objc private func redPenToggleChanged(_ sender: NSButton) {
+        let enabled = sender.state == .on
+        Settings.shared.instantRedPenMode = enabled
+        if enabled, hasOpenImage {
+            activateRedPenTool()
+        }
+    }
+
+    @objc private func toggleRedPenFromMenu() {
+        let enabled = !Settings.shared.instantRedPenMode
+        Settings.shared.instantRedPenMode = enabled
+        if enabled, hasOpenImage {
+            activateRedPenTool()
+        }
+    }
+
+    @objc private func syncRedPenToggle() {
+        redPenCheckbox.state = Settings.shared.instantRedPenMode ? .on : .off
+    }
+
+    private func activateRedPenTool() {
+        editorView.strokeColor = Brand.red
+        colorWell.color = Brand.red
+        menuColorWell.color = Brand.red
+        editorView.tool = .pen
+        window?.makeFirstResponder(editorView)
     }
 
     @objc private func colorChanged(_ sender: NSColorWell) {

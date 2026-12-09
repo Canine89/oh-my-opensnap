@@ -8,11 +8,11 @@ import ImageIO
 /// ⌘Z 되돌리기는 스냅샷 스택으로 크롭 포함 모든 편집에 적용된다.
 final class EditorImageView: NSView {
 
-    enum Tool { case none, crop, cutHorizontal, cutVertical, number, text, callout, arrow, rectangle, ellipse, mosaic }
+    enum Tool { case none, crop, cutHorizontal, cutVertical, pen, number, text, callout, arrow, rectangle, ellipse, mosaic }
 
     struct Annotation {
         /// `image`는 얹은 이미지 — 값은 자산 ID(UUID). start/end가 좌상단/우하단 픽셀 좌표.
-        enum Kind { case number(Int), text(String), callout(String), arrow, rectangle, ellipse, mosaic, image(String) }
+        enum Kind { case freehand([CGPoint]), number(Int), text(String), callout(String), arrow, rectangle, ellipse, mosaic, image(String) }
         var kind: Kind
         var start: CGPoint
         var end: CGPoint
@@ -73,6 +73,7 @@ final class EditorImageView: NSView {
         let initialStart: CGPoint
         let initialEnd: CGPoint
         let initialBubble: CGRect?
+        let initialPoints: [CGPoint]?
         var didMove = false
         var didPushUndo = false
     }
@@ -98,6 +99,7 @@ final class EditorImageView: NSView {
             activeHandle = nil
             dragStart = nil
             dragCurrent = nil
+            freehandPoints.removeAll()
             annotationDrag = nil
             selectedAnnotationIndex = nil
             cropLoupePoint = nil
@@ -155,6 +157,8 @@ final class EditorImageView: NSView {
         var width: CGFloat
         /// 얹은 이미지의 자산 ID. 이전 버전 JSON에는 없다(선택 필드).
         var asset: String?
+        /// 자유 펜 경로 좌표 [[x, y], ...]. 이전 버전 JSON에는 없다(선택 필드).
+        var points: [[CGFloat]]?
     }
 
     private struct AnnotationDocument: Codable {
@@ -172,6 +176,9 @@ final class EditorImageView: NSView {
                                           bubble: a.calloutBubble.map { [$0.minX, $0.minY, $0.width, $0.height] },
                                           color: Self.components(of: a.color), width: a.width)
             switch a.kind {
+            case .freehand(let pts):
+                record.kind = "freehand"
+                record.points = pts.map { [$0.x, $0.y] }
             case .number(let n): record.kind = "number"; record.number = n
             case .text(let t): record.kind = "text"; record.text = t
             case .callout(let t): record.kind = "callout"; record.text = t
@@ -215,6 +222,13 @@ final class EditorImageView: NSView {
                 ? CGRect(x: r.bubble![0], y: r.bubble![1], width: r.bubble![2], height: r.bubble![3]) : nil
             let kind: Annotation.Kind
             switch r.kind {
+            case "freehand":
+                let pts = (r.points ?? []).compactMap { pair -> CGPoint? in
+                    guard pair.count == 2 else { return nil }
+                    return CGPoint(x: pair[0], y: pair[1])
+                }
+                guard !pts.isEmpty else { continue }
+                kind = .freehand(pts)
             case "number": kind = .number(r.number ?? 1)
             case "text": kind = .text(r.text ?? "")
             case "callout": kind = .callout(r.text ?? "")
@@ -329,6 +343,7 @@ final class EditorImageView: NSView {
 
     private var dragStart: CGPoint?
     private var dragCurrent: CGPoint?
+    private var freehandPoints: [CGPoint] = []
     private var activeTextField: InlineTextField?
     private var pendingTextAnnotation: PendingTextAnnotation?
     private var annotationDrag: AnnotationDrag?
@@ -370,6 +385,7 @@ final class EditorImageView: NSView {
         annotationDrag = nil
         dragStart = nil
         dragCurrent = nil
+        freehandPoints.removeAll()
         if tool == .crop { tool = .none }
         needsDisplay = true
     }
@@ -389,6 +405,7 @@ final class EditorImageView: NSView {
         suppressAnnotationsChanged = false
         annotationsChangeScheduled = false     // 이전 이미지의 예약 알림은 flush로 이미 처리됐거나 무효
         selectedAnnotationIndex = nil
+        freehandPoints.removeAll()
         nextNumber = 1
         history.reset()
         cropRect = (tool == .crop) ? CGRect(origin: .zero, size: backingImage?.size ?? .zero) : nil
@@ -473,6 +490,7 @@ final class EditorImageView: NSView {
         nextNumber = snapshot.nextNumber
         activeHandle = nil
         annotationDrag = nil
+        freehandPoints.removeAll()
         selectedAnnotationIndex = nil
         cropLoupePoint = nil
         if imageChanged, let size = snapshot.image?.size { setFrameSize(size) }
@@ -497,10 +515,10 @@ final class EditorImageView: NSView {
         window?.makeFirstResponder(self)
         let rawPoint = convert(event.locationInWindow, from: nil)
         let point = clamp(rawPoint)
-        // 어떤 도구가 켜져 있든 기존 주석 위를 클릭하면 그 주석을 잡아 옮기는 게 우선이다.
-        // 주석 위에 겹쳐서 새로 그리고 싶을 때만 ⌥(option)을 누른 채 드래그한다.
-        let canSelect = tool != .crop && !event.modifierFlags.contains(.option)
-        if tool != .crop, let index = selectedAnnotationIndex, let handle = hitSelectedHandle(at: point) {
+        // 자유 펜(.pen)은 기존 획 위에도 곧바로 덧그릴 수 있어야 하므로 기존 주석 선택으로 가로채지 않는다.
+        // 그 외 도구에서는 기존 주석 위를 클릭하면 그 주석을 잡아 옮기는 게 우선이며, ⌥드래그로 겹쳐 그린다.
+        let canSelect = tool != .crop && tool != .pen && !event.modifierFlags.contains(.option)
+        if tool != .crop, tool != .pen, let index = selectedAnnotationIndex, let handle = hitSelectedHandle(at: point) {
             beginDrag(index: index, kind: handle, at: point)
             return
         }
@@ -519,6 +537,9 @@ final class EditorImageView: NSView {
         }
         selectedAnnotationIndex = nil
         switch tool {
+        case .pen:
+            freehandPoints = [point]
+            needsDisplay = true
         case .number:
             pushUndo()
             annotations.append(Annotation(kind: .number(nextNumber), start: point, end: point,
@@ -558,6 +579,12 @@ final class EditorImageView: NSView {
         let point = clamp(convert(event.locationInWindow, from: nil))
         if updateAnnotationDrag(to: point) { return }
         switch tool {
+        case .pen:
+            guard let last = freehandPoints.last else { return }
+            if hypot(point.x - last.x, point.y - last.y) >= 1.5 {
+                freehandPoints.append(point)
+                needsDisplay = true
+            }
         case .crop:
             guard let handle = activeHandle else { return }
             cropRect = adjustedCropRect(handle: handle, point: point)
@@ -581,6 +608,24 @@ final class EditorImageView: NSView {
     override func mouseUp(with event: NSEvent) {
         if finishAnnotationDrag() { return }
         switch tool {
+        case .pen:
+            defer { freehandPoints.removeAll() }
+            guard !freehandPoints.isEmpty else { return }
+            var pts = freehandPoints
+            let endPoint = clamp(convert(event.locationInWindow, from: nil))
+            if let last = pts.last, hypot(endPoint.x - last.x, endPoint.y - last.y) >= 1.0 {
+                pts.append(endPoint)
+            }
+            let box = Self.boundingRect(of: pts)
+            pushUndo()
+            annotations.append(Annotation(kind: .freehand(pts),
+                                          start: box.origin,
+                                          end: CGPoint(x: box.maxX, y: box.maxY),
+                                          color: strokeColor,
+                                          width: strokeWidth))
+            // 자유 펜은 연속으로 여러 획을 그릴 때 점선 선택 상자가 시야를 가리지 않도록 바로 다음 획을 준비한다.
+            selectedAnnotationIndex = nil
+            needsDisplay = true
         case .crop:
             activeHandle = nil
             cropLoupePoint = nil
@@ -727,6 +772,9 @@ final class EditorImageView: NSView {
                              y: min(max(dy, bounds.minY - rect.minY), bounds.maxY - rect.maxY))
         annotations[index].start = CGPoint(x: annotation.start.x + offset.x, y: annotation.start.y + offset.y)
         annotations[index].end = CGPoint(x: annotation.end.x + offset.x, y: annotation.end.y + offset.y)
+        if case .freehand(let pts) = annotation.kind {
+            annotations[index].kind = .freehand(pts.map { CGPoint(x: $0.x + offset.x, y: $0.y + offset.y) })
+        }
         if let bubble = annotation.calloutBubble {
             annotations[index].calloutBubble = bubble.offsetBy(dx: offset.x, dy: offset.y)
         }
@@ -880,15 +928,22 @@ final class EditorImageView: NSView {
         let hit = (index: index, kind: kind)
         let annotation = annotations[hit.index]
         let initialBubble: CGRect?
-        if case .callout(let value) = annotation.kind {
+        let initialPoints: [CGPoint]?
+        switch annotation.kind {
+        case .callout(let value):
             initialBubble = calloutRect(for: annotation, text: value)
-        } else {
+            initialPoints = nil
+        case .freehand(let pts):
             initialBubble = nil
+            initialPoints = pts
+        default:
+            initialBubble = nil
+            initialPoints = nil
         }
         selectedAnnotationIndex = hit.index
         annotationDrag = AnnotationDrag(kind: hit.kind, index: hit.index, origin: point,
                                         initialStart: annotation.start, initialEnd: annotation.end,
-                                        initialBubble: initialBubble)
+                                        initialBubble: initialBubble, initialPoints: initialPoints)
     }
 
     private func updateAnnotationDrag(to point: CGPoint) -> Bool {
@@ -909,6 +964,9 @@ final class EditorImageView: NSView {
             let end = CGPoint(x: drag.initialEnd.x + offset.x, y: drag.initialEnd.y + offset.y)
             annotations[drag.index].start = start
             annotations[drag.index].end = end
+            if let initialPoints = drag.initialPoints {
+                annotations[drag.index].kind = .freehand(initialPoints.map { CGPoint(x: $0.x + offset.x, y: $0.y + offset.y) })
+            }
         case .calloutBubble:
             if let bubble = drag.initialBubble {
                 let origin = clampBubbleOrigin(CGPoint(x: bubble.origin.x + dx, y: bubble.origin.y + dy),
@@ -952,7 +1010,8 @@ final class EditorImageView: NSView {
     private func constrainedAnnotationOffset(dx: CGFloat, dy: CGFloat, drag: AnnotationDrag) -> CGPoint {
         guard annotations.indices.contains(drag.index) else { return CGPoint(x: dx, y: dy) }
         let current = annotations[drag.index]
-        let initial = Annotation(kind: current.kind,
+        let initialKind = drag.initialPoints.map(Annotation.Kind.freehand) ?? current.kind
+        let initial = Annotation(kind: initialKind,
                                  start: drag.initialStart,
                                  end: drag.initialEnd,
                                  color: current.color,
@@ -1042,6 +1101,17 @@ final class EditorImageView: NSView {
         for index in stackingOrder.reversed() {
             let annotation = annotations[index]
             switch annotation.kind {
+            case .freehand(let pts):
+                let tolerance = hitInset + annotation.width
+                if pts.count == 1 {
+                    if hypot(point.x - pts[0].x, point.y - pts[0].y) <= tolerance { return (index, .object) }
+                } else {
+                    for i in 0..<(pts.count - 1) {
+                        if distanceFromPoint(point, toSegmentFrom: pts[i], to: pts[i + 1]) <= tolerance {
+                            return (index, .object)
+                        }
+                    }
+                }
             case .text(let value):
                 if textRect(value, at: annotation.start, width: annotation.width).insetBy(dx: -hitInset, dy: -hitInset).contains(point) {
                     return (index, .object)
@@ -1304,6 +1374,10 @@ final class EditorImageView: NSView {
             drawSelection(for: annotations[index])
         }
 
+        if tool == .pen, !freehandPoints.isEmpty {
+            drawFreehand(freehandPoints, color: strokeColor, width: strokeWidth)
+        }
+
         if tool != .crop, let start = dragStart, let current = dragCurrent {
             switch tool {
         case .callout:
@@ -1395,6 +1469,8 @@ final class EditorImageView: NSView {
         annotation.color.setStroke()
         annotation.color.setFill()
         switch annotation.kind {
+        case .freehand(let pts):
+            drawFreehand(pts, color: annotation.color, width: annotation.width)
         case .number(let value):
             drawNumber(value, at: annotation.start, color: annotation.color, width: annotation.width)
         case .text(let value):
@@ -1464,6 +1540,9 @@ final class EditorImageView: NSView {
 
     private func selectionRect(for annotation: Annotation) -> CGRect {
         switch annotation.kind {
+        case .freehand(let pts):
+            let pad = max(4, annotation.width / 2)
+            return Self.boundingRect(of: pts).insetBy(dx: -pad, dy: -pad)
         case .number:
             let radius = max(12, annotation.width * 3.5)
             return CGRect(x: annotation.start.x - radius, y: annotation.start.y - radius,
@@ -1549,6 +1628,55 @@ final class EditorImageView: NSView {
         guard let composite = renderComposite(includeAnnotations: false) else { return backingImageCG() }
         mosaicSourceCache = (key, composite)
         return composite
+    }
+
+    /// 자유 펜 경로를 부드러운 2차 베지에 중간점 보간으로 그린다.
+    private func drawFreehand(_ points: [CGPoint], color: NSColor, width: CGFloat) {
+        guard let first = points.first else { return }
+        let strokeW = max(1.5, width)
+        color.setStroke()
+        color.setFill()
+        if points.count == 1 {
+            let r = max(2, strokeW / 2)
+            NSBezierPath(ovalIn: CGRect(x: first.x - r, y: first.y - r, width: r * 2, height: r * 2)).fill()
+            return
+        }
+        let path = NSBezierPath()
+        path.lineWidth = strokeW
+        path.lineCapStyle = .round
+        path.lineJoinStyle = .round
+        path.move(to: first)
+        if points.count == 2 {
+            path.line(to: points[1])
+        } else {
+            var current = first
+            for i in 1..<(points.count - 1) {
+                let p = points[i]
+                let next = points[i + 1]
+                let mid = CGPoint(x: (p.x + next.x) * 0.5, y: (p.y + next.y) * 0.5)
+                // Quadratic Bézier (current, p, mid) → 정확한 Cubic 제어점 변환
+                let cp1 = CGPoint(x: current.x + (p.x - current.x) * (2.0 / 3.0),
+                                  y: current.y + (p.y - current.y) * (2.0 / 3.0))
+                let cp2 = CGPoint(x: mid.x + (p.x - mid.x) * (2.0 / 3.0),
+                                  y: mid.y + (p.y - mid.y) * (2.0 / 3.0))
+                path.curve(to: mid, controlPoint1: cp1, controlPoint2: cp2)
+                current = mid
+            }
+            path.line(to: points[points.count - 1])
+        }
+        path.stroke()
+    }
+
+    private static func boundingRect(of points: [CGPoint]) -> CGRect {
+        guard let first = points.first else { return .zero }
+        var minX = first.x, maxX = first.x, minY = first.y, maxY = first.y
+        for p in points.dropFirst() {
+            if p.x < minX { minX = p.x }
+            if p.x > maxX { maxX = p.x }
+            if p.y < minY { minY = p.y }
+            if p.y > maxY { maxY = p.y }
+        }
+        return CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
     }
 
     /// 동글 번호 하나를 그린다. `alpha < 1`이면 커서를 따라다니는 스탬프 미리보기 용도.

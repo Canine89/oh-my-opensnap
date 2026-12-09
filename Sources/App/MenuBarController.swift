@@ -10,6 +10,7 @@ final class MenuBarController: NSObject {
     private var stopVideoItem: NSMenuItem?
     private var finishScrollItem: NSMenuItem?
     private var cancelScrollItem: NSMenuItem?
+    private var redPenModeItem: NSMenuItem?
 
     // 녹화 경과 시간을 상태 아이콘 옆에 표시하기 위한 상태
     private var recordingTimer: Timer?
@@ -45,6 +46,8 @@ final class MenuBarController: NSObject {
                                                name: .showWelcomeRequested, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(languageChanged),
                                                name: .appLanguageDidChange, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(refreshRedPenModeState),
+                                               name: .instantRedPenModeDidChange, object: nil)
 
         // 첫 실행: Dock 아이콘이 없어 "실행됐는지"조차 알기 어렵다 → 아이콘에서 안내를 뻗어 보여 준다.
         if !WelcomePopover.wasShown {
@@ -65,6 +68,9 @@ final class MenuBarController: NSObject {
         finishScrollItem = addItem(to: menu, title: loc("Finish Scroll Capture", "스크롤 캡처 완료"), action: #selector(finishScrollCapture))
         cancelScrollItem = addItem(to: menu, title: loc("Cancel Scroll Capture", "스크롤 캡처 취소"), action: #selector(cancelScrollCapture))
         addItem(to: menu, title: loc("Library…", "라이브러리…"), action: #selector(openLibrary), key: "l")
+        redPenModeItem = addItem(to: menu,
+                                 title: loc("Instant Red Pen Mode", "캡처 후 바로 빨간펜"),
+                                 action: #selector(toggleInstantRedPenMode))
         menu.addItem(.separator())
         addItem(to: menu, title: loc("Settings…", "설정…"), action: #selector(openPreferences), key: ",")
         // Sparkle 업데이트 확인 (타깃은 UpdaterController).
@@ -80,6 +86,7 @@ final class MenuBarController: NSObject {
         refreshShortcut()
         refreshVideoState()
         refreshScrollState()
+        refreshRedPenModeState()
     }
 
     @objc private func languageChanged() {
@@ -213,6 +220,14 @@ final class MenuBarController: NSObject {
         LibraryWindowController.shared.showWindow()
     }
 
+    @objc private func toggleInstantRedPenMode() {
+        Settings.shared.instantRedPenMode.toggle()
+    }
+
+    @objc private func refreshRedPenModeState() {
+        redPenModeItem?.state = Settings.shared.instantRedPenMode ? .on : .off
+    }
+
     @objc private func showWelcome() {
         guard let button = statusItem.button else { return }
         if welcome == nil { welcome = WelcomePopover() }
@@ -229,5 +244,6 @@ extension MenuBarController: NSMenuDelegate {
         refreshShortcut()   // 앱 시작 시 등록 결과는 메뉴 구성 뒤에 나온다
         refreshVideoState()
         refreshScrollState()
+        refreshRedPenModeState()
     }
 }

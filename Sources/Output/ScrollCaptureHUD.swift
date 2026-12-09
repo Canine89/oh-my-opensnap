@@ -11,7 +11,6 @@ final class ScrollCaptureHUD {
     private let titleLabel = NSTextField(labelWithString: loc("Scroll Capture", "스크롤 캡처"))
     private let sizeLabel = NSTextField(labelWithString: "")
     private let statusLabel = NSTextField(wrappingLabelWithString: "")
-    private let autoScrollButton: HUDButton
     private let finishButton: HUDButton
     private let cancelButton: HUDButton
 
@@ -22,7 +21,7 @@ final class ScrollCaptureHUD {
     /// 자동 스크롤 커서 배치가 HUD 위를 피할 수 있도록 현재 패널의 AppKit 화면 프레임을 노출한다.
     var frameInScreen: CGRect { panel.frame }
 
-    private static let minimumWidth: CGFloat = 356
+    private static let minimumWidth: CGFloat = 296
 
     init(anchorScreenRect: CGRect,
          onToggleAutoScroll: @escaping () -> Void,
@@ -32,10 +31,6 @@ final class ScrollCaptureHUD {
         self.onFinish = onFinish
         self.onCancel = onCancel
 
-        autoScrollButton = HUDButton(title: loc("Auto Scroll", "자동 스크롤"),
-                                     role: .secondary,
-                                     symbol: "arrow.down.circle",
-                                     keyHint: "A")
         finishButton = HUDButton(title: loc("Done", "완료"),
                                  role: .primary,
                                  symbol: "checkmark",
@@ -97,13 +92,10 @@ final class ScrollCaptureHUD {
         } else {
             statusDot.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.65).cgColor
         }
-
-        autoScrollButton.title = isAutoScrolling ? loc("Stop Auto", "자동 중지") : loc("Auto Scroll", "자동 스크롤")
     }
 
     func setFinishing() {
         finishButton.isEnabled = false
-        autoScrollButton.isEnabled = false
         cancelButton.isEnabled = false
         titleLabel.stringValue = loc("Saving…", "저장 중…")
         statusLabel.stringValue = loc("Stitching final image…", "최종 이미지 합성 중…")
@@ -169,24 +161,22 @@ final class ScrollCaptureHUD {
         divider.wantsLayer = true
         divider.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.10).cgColor
 
-        autoScrollButton.target = self
-        autoScrollButton.action = #selector(toggleAutoScrollAction)
-        autoScrollButton.toolTip = loc("Automatically scroll down until the page ends (A)", "페이지 끝까지 자동으로 스크롤 (A)")
-
         finishButton.target = self
         finishButton.action = #selector(finishAction)
-        finishButton.toolTip = loc("Finish and save the stitched image (⏎)", "이어 붙인 이미지 저장 및 복사 (⏎)")
+        finishButton.toolTip = loc("Finish and save to Library (⏎)", "지금 끝내고 라이브러리에 저장 (⏎)")
 
         cancelButton.target = self
         cancelButton.action = #selector(cancelAction)
         cancelButton.toolTip = loc("Cancel scroll capture (Esc)", "스크롤 캡처 취소 (Esc)")
         cancelButton.setContentHuggingPriority(.required, for: .horizontal)
 
-        let actions = NSStackView(views: [autoScrollButton, finishButton, cancelButton])
+        let actionSpacer = NSView()
+        actionSpacer.setContentHuggingPriority(NSLayoutConstraint.Priority(1), for: .horizontal)
+
+        let actions = NSStackView(views: [actionSpacer, finishButton, cancelButton])
         actions.orientation = .horizontal
         actions.alignment = .centerY
-        actions.spacing = 8
-        actions.setCustomSpacing(6, after: finishButton)
+        actions.spacing = 6
         actions.translatesAutoresizingMaskIntoConstraints = false
 
         container.addSubview(header)
@@ -246,7 +236,6 @@ final class ScrollCaptureHUD {
         panel.setFrame(NSRect(x: x, y: y, width: size.width, height: size.height), display: false)
     }
 
-    @objc private func toggleAutoScrollAction() { onToggleAutoScroll?() }
     @objc private func finishAction() { onFinish?() }
     @objc private func cancelAction() { onCancel?() }
 }

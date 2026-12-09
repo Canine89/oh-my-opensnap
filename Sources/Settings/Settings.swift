@@ -9,6 +9,7 @@ final class Settings {
     private enum Keys {
         static let playSound = "playSound"
         static let openLibraryAfterCapture = "openLibraryAfterCapture"
+        static let instantRedPenMode = "instantRedPenMode"
         static let freezeScreenDuringCapture = "freezeScreenDuringCapture"
         static let libraryDirectory = "libraryDirectoryPath"
         static let hotKeyCode = "hotKeyCode"
@@ -46,6 +47,16 @@ final class Settings {
                 : defaults.bool(forKey: Keys.openLibraryAfterCapture)
         }
         set { defaults.set(newValue, forKey: Keys.openLibraryAfterCapture) }
+    }
+
+    /// 캡처 직후 편집기를 열고 빨간 자유 펜 모드를 즉시 활성화할지. 기본값 false.
+    var instantRedPenMode: Bool {
+        get { defaults.bool(forKey: Keys.instantRedPenMode) }
+        set {
+            guard newValue != defaults.bool(forKey: Keys.instantRedPenMode) else { return }
+            defaults.set(newValue, forKey: Keys.instantRedPenMode)
+            NotificationCenter.default.post(name: .instantRedPenModeDidChange, object: nil)
+        }
     }
 
     /// 캡처 모드에 들어간 순간의 화면을 정지시켜, 멈춘 화면에서 영역을 고르고 그 픽셀을 저장할지.
@@ -105,4 +116,8 @@ final class Settings {
                 .appendingPathComponent("Library/Application Support", isDirectory: true)
         return base.appendingPathComponent(Brand.folderName, isDirectory: true)
     }
+}
+
+extension Notification.Name {
+    static let instantRedPenModeDidChange = Notification.Name("com.goldenrabbit.ohmyopensnap.instantRedPenModeDidChange")
 }

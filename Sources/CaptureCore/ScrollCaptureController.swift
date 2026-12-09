@@ -48,6 +48,7 @@ final class ScrollCaptureController: NSObject, SCStreamOutput, SCStreamDelegate 
                                                             qos: .userInteractive)
     nonisolated(unsafe) private var stitcher = ScrollCaptureStitcher()
     nonisolated(unsafe) private var activeSessionID = UUID()
+    nonisolated(unsafe) private var autoScrollGeneration: Int = 0
 
     func start(display: SCDisplay,
                displayID: CGDirectDisplayID,
@@ -109,6 +110,13 @@ final class ScrollCaptureController: NSObject, SCStreamOutput, SCStreamDelegate 
             throw error
         }
 
+        // 브라우저가 포커스를 잡고 있어도 언제든 Enter로 끝내고 라이브러리에 저장(Esc로 취소)할 수 있게
+        // 스크롤 캡처 동안만 전역 Return / Keypad Enter / Esc 단축키를 등록한다.
+        HotkeyManager.shared.registerScrollCaptureHotKeys(
+            onFinish: { [weak self] in self?.finish() },
+            onCancel: { [weak self] in self?.cancel() }
+        )
+
         // 오버레이가 우리 앱을 활성화해 두었으므로 대상 브라우저를 다시 전면으로 올려
         // 사용자가 바로 휠·트랙패드·키보드로 스크롤할 수 있게 한다.
         activateTargetApp()
@@ -125,7 +133,7 @@ final class ScrollCaptureController: NSObject, SCStreamOutput, SCStreamDelegate 
         self.hud = hud
         hud.update(pixelWidth: pixelW,
                    pixelHeight: pixelH,
-                   hint: loc("Scroll down slowly inside the frame", "영역 안에서 아래로 천천히 스크롤하세요"),
+                   hint: loc("Scroll down · press ⏎ Enter anytime to save", "아래로 스크롤 · 원하는 곳에서 ⏎ Enter를 누르면 저장"),
                    isAutoScrolling: false)
         hud.show()
 
@@ -148,6 +156,7 @@ final class ScrollCaptureController: NSObject, SCStreamOutput, SCStreamDelegate 
     func finish() {
         guard isActive, !isFinishing else { return }
         isFinishing = true
+        HotkeyManager.shared.unregisterScrollCaptureHotKeys()
         stopAutoScroll()
         hud?.setFinishing()
 
@@ -184,6 +193,7 @@ final class ScrollCaptureController: NSObject, SCStreamOutput, SCStreamDelegate 
 
     func cancel() {
         guard isActive else { return }
+        HotkeyManager.shared.unregisterScrollCaptureHotKeys()
         stopAutoScroll()
         let currentStream = stream
         stream = nil
@@ -244,7 +254,7 @@ final class ScrollCaptureController: NSObject, SCStreamOutput, SCStreamDelegate 
         didSendFirstAutoScroll = false
         hud?.update(pixelWidth: lastPixelWidth,
                     pixelHeight: lastPixelHeight,
-                    hint: loc("Auto scrolling… press Stop or Done anytime", "자동 스크롤 중… 언제든 중지하거나 완료할 수 있습니다"),
+                    hint: loc("Auto scrolling… press ⏎ Enter anytime to save", "자동 스크롤 중… 원하는 곳에서 ⏎ Enter를 누르면 저장"),
                     isAutoScrolling: true)
 
         performAutoScrollCycle()
@@ -261,6 +271,7 @@ final class ScrollCaptureController: NSObject, SCStreamOutput, SCStreamDelegate 
         autoScrollTimer?.invalidate()
         autoScrollTimer = nil
         isAutoScrolling = false
+        autoScrollGeneration &+= 1
     }
 
     private func performAutoScrollCycle() {
@@ -277,7 +288,7 @@ final class ScrollCaptureController: NSObject, SCStreamOutput, SCStreamDelegate 
                     stopAutoScroll()
                     hud?.update(pixelWidth: lastPixelWidth,
                                 pixelHeight: lastPixelHeight,
-                                hint: loc("Reached the end · press Done to save", "페이지 끝에 도달했습니다 · 완료를 눌러 저장하세요"),
+                                hint: loc("Reached the end · press ⏎ Enter to save", "페이지 끝에 도달했습니다 · ⏎ Enter를 눌러 저장하세요"),
                                 isAutoScrolling: false,
                                 isReachedEnd: true)
                     return
@@ -305,10 +316,11 @@ final class ScrollCaptureController: NSObject, SCStreamOutput, SCStreamDelegate 
         let pulses = 6
         let perPulse = Int32(max(8, totalStep / pulses))
         let cycleSession = sessionID
+        let generation = autoScrollGeneration
 
         autoScrollQueue.async { [weak self] in
             for i in 0..<pulses {
-                if let self, self.activeSessionID != cycleSession { return }
+                if let self, self.activeSessionID != cycleSession || self.autoScrollGeneration != generation { return }
                 if let wheel = CGEvent(scrollWheelEvent2Source: nil,
                                        units: .pixel,
                                        wheelCount: 1,
@@ -348,6 +360,7 @@ final class ScrollCaptureController: NSObject, SCStreamOutput, SCStreamDelegate 
     }
 
     private func cleanupUI() {
+        HotkeyManager.shared.unregisterScrollCaptureHotKeys()
         stopAutoScroll()
         hud?.dismiss()
         hud = nil
@@ -400,7 +413,7 @@ final class ScrollCaptureController: NSObject, SCStreamOutput, SCStreamDelegate 
             noMatchStreak = 0
             hud?.update(pixelWidth: w,
                         pixelHeight: h,
-                        hint: loc("Scroll down slowly inside the frame", "영역 안에서 아래로 천천히 스크롤하세요"),
+                        hint: loc("Scroll down · press ⏎ Enter anytime to save", "아래로 스크롤 · 원하는 곳에서 ⏎ Enter를 누르면 저장"),
                         isAutoScrolling: isAutoScrolling)
         case .appended(_, let totalHeight):
             didReceiveScroll = true
@@ -408,8 +421,8 @@ final class ScrollCaptureController: NSObject, SCStreamOutput, SCStreamDelegate 
             lastPixelHeight = totalHeight
             noMatchStreak = 0
             let hint = isAutoScrolling
-                ? loc("Auto scrolling… press Stop or Done anytime", "자동 스크롤 중… 언제든 중지하거나 완료할 수 있습니다")
-                : loc("Keep scrolling down · press Done when finished", "계속 아래로 스크롤 · 끝나면 완료를 누르세요")
+                ? loc("Auto scrolling… press ⏎ Enter anytime to save", "자동 스크롤 중… 원하는 곳에서 ⏎ Enter를 누르면 저장")
+                : loc("Keep scrolling · press ⏎ Enter when finished", "계속 스크롤 · 원하는 곳에서 ⏎ Enter를 누르면 저장")
             hud?.update(pixelWidth: width,
                         pixelHeight: totalHeight,
                         hint: hint,

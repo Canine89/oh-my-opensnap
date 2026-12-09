@@ -81,6 +81,50 @@ final class EditorInteractionTests: XCTestCase {
         XCTAssertTrue(isBlue(try pixel(editor, x: 98, y: 28)), "방향키로 옮긴 자리의 픽셀로 다시 샘플링해야 한다")
     }
 
+    @MainActor
+    func testFreehandPenDrawsOverlappingStrokesPersistsAndMovesWithSelectTool() throws {
+        let (editor, window) = try makeEditor()
+        defer { window.close() }
+        editor.strokeColor = Brand.red
+        editor.strokeWidth = 6
+        editor.tool = .pen
+
+        // 1) 첫 번째 빨간 자유 펜 획 그리기 (파란 절반 영역 위, 가로 획)
+        editor.mouseDown(with: mouse(.leftMouseDown, at: CGPoint(x: 74, y: 40), in: editor))
+        editor.mouseDragged(with: mouse(.leftMouseDragged, at: CGPoint(x: 92, y: 40), in: editor))
+        editor.mouseDragged(with: mouse(.leftMouseDragged, at: CGPoint(x: 112, y: 40), in: editor))
+        editor.mouseUp(with: mouse(.leftMouseUp, at: CGPoint(x: 112, y: 40), in: editor))
+        XCTAssertEqual(try annotationRecords(editor).count, 1)
+        let c1 = try pixel(editor, x: 92, y: 40)
+        XCTAssertTrue(isReddish(c1), "자유 펜 획이 빨간색으로 렌더되어야 한다: got \(c1)")
+
+        // 2) 자유 펜 모드에서는 기존 획 위를 눌러도 선택/이동으로 가로채지 않고 두 번째 획을 겹쳐 그린다
+        editor.mouseDown(with: mouse(.leftMouseDown, at: CGPoint(x: 92, y: 40), in: editor))
+        editor.mouseDragged(with: mouse(.leftMouseDragged, at: CGPoint(x: 92, y: 80), in: editor))
+        editor.mouseUp(with: mouse(.leftMouseUp, at: CGPoint(x: 92, y: 80), in: editor))
+        XCTAssertEqual(try annotationRecords(editor).count, 2)
+
+        // 3) 사이드카 저장 → 새 편집기 복원
+        let savedData = try XCTUnwrap(editor.annotationsData())
+        let (reopened, window2) = try makeEditor()
+        defer { window2.close() }
+        XCTAssertTrue(reopened.restoreAnnotations(from: savedData))
+        XCTAssertEqual(try annotationRecords(reopened).count, 2)
+        let c2 = try pixel(reopened, x: 92, y: 40)
+        XCTAssertTrue(isReddish(c2), "복원 후 자유 펜 획이 빨간색으로 렌더되어야 한다: got \(c2)")
+
+        // 4) 선택 도구(.none)로 바꾸면 자유 펜 획을 클릭·드래그로 이동하고 삭제할 수 있다
+        reopened.tool = .none
+        reopened.mouseDown(with: mouse(.leftMouseDown, at: CGPoint(x: 92, y: 70), in: reopened))
+        reopened.mouseDragged(with: mouse(.leftMouseDragged, at: CGPoint(x: 108, y: 70), in: reopened))
+        reopened.mouseUp(with: mouse(.leftMouseUp, at: CGPoint(x: 108, y: 70), in: reopened))
+        let c3 = try pixel(reopened, x: 108, y: 70)
+        XCTAssertTrue(isReddish(c3), "자유 펜 획을 선택해 이동할 수 있어야 한다: got \(c3)")
+
+        reopened.delete(nil)
+        XCTAssertEqual(try annotationRecords(reopened).count, 1)
+    }
+
     // MARK: 도우미
     @MainActor
     private func makeEditor() throws -> (EditorImageView, NSWindow) {
@@ -128,5 +172,6 @@ final class EditorInteractionTests: XCTestCase {
     }
 
     private func isRed(_ color: NSColor) -> Bool { color.redComponent > 0.8 && color.blueComponent < 0.2 }
+    private func isReddish(_ color: NSColor) -> Bool { color.redComponent > 0.8 && color.greenComponent < 0.35 && color.blueComponent < 0.3 }
     private func isBlue(_ color: NSColor) -> Bool { color.blueComponent > 0.8 && color.redComponent < 0.2 }
 }
