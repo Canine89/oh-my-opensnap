@@ -6,19 +6,18 @@
     <description>oh-my-opensnap 업데이트</description>
     <language>ko</language>
     <item>
-      <title>1.0.104</title>
-      <pubDate>월, 07 12월 2026 00:18:07 +0000</pubDate>
-      <sparkle:version>105</sparkle:version>
-      <sparkle:shortVersionString>1.0.104</sparkle:shortVersionString>
+      <title>1.0.105</title>
+      <pubDate>수, 09 12월 2026 05:47:26 +0000</pubDate>
+      <sparkle:version>106</sparkle:version>
+      <sparkle:shortVersionString>1.0.105</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-      <description><![CDATA[<h2>oh-my-opensnap 1.0.104</h2>
+      <description><![CDATA[<h2>oh-my-opensnap 1.0.105</h2>
 <ul>
-<li>스크롤 캡처 시 반복 카드·목록 레이아웃이나 스크롤 도중 새로 나타나는 지연 고정 헤더(예: GitHub README 바)에서 같은 구간이 이중으로 캡처되거나 건너뛰어지던 문제 해결</li>
-<li>애매한 반복 패턴 매칭 시 2D 폴백으로 억지 이어붙이기를 하지 않고, 2D 폴백에도 2등 후보 점수 마진 검증을 추가해 오매칭 원천 차단</li>
-<li>자동 스크롤 1사이클 이동량을 브라우저 가속 폭주 없이 보수적으로 제어해 프레임 겹침(75% 이상)을 안정적으로 유지하고, 페이지 끝 도달 시 완료 대기 상태를 초록 표시등으로 명확히 안내</li>
-<li>스크롤 캡처 진행 HUD에서 세로로 길어지며 깜빡이던 썸네일 미리보기를 제거하고, 녹화 HUD와 통일된 컴팩트 컨트롤 바로 개선해 화면 가림과 30fps 렌더링 부하 절감</li>
+<li>캡처하자마자 마우스로 바로 표시할 수 있는 "빨간펜 자유모드" 추가 — 편집기 주석 도구에 부드러운 자유 펜(단축키 `P`)을 추가하고, 라이브러리 툴바·메뉴 막대·설정 창의 토글 체크박스를 켜면 캡처 직후 편집기가 열리며 빨간 자유 펜이 즉시 선택되어 바로 동그라미·밑줄·체크를 그릴 수 있음 (기존 획 위에도 끊김 없이 덧그리기 가능, 선택 도구 `V`로 이동·삭제·사이드카 저장 모두 지원)</li>
+<li>스크롤 캡처 진행 중 어느 앱(Safari·Chrome 등)에 포커스가 있든 키보드 `Enter`(`⏎`)를 누르면 즉시 캡처를 끝내고 캡처본을 라이브러리에 저장·복사하도록 전역 단축키 가로채기 적용 (`Esc` 전역 취소 지원, 접근성 권한 불필요)</li>
+<li>스크롤 캡처 진행 HUD에서 별도 중지 버튼을 빼고 `[완료 ⏎]`·`[취소 Esc]` 중심으로 더 작고 간결하게 정리</li>
 </ul>]]></description>
-      <enclosure url="https://raw.githubusercontent.com/Canine89/oh-my-opensnap/main/updates/oh-my-opensnap-1.0.104.zip" type="application/octet-stream" sparkle:edSignature="ulyYtOjsxeQ+nnH9p9eBdKlobSEUAM1fmVFZ6gwCPEhzccquJ4dqgCB2s/hjsUzNs9FQgbffzKjZoLkpwDGvCA==" length="5381852" />
+      <enclosure url="https://raw.githubusercontent.com/Canine89/oh-my-opensnap/main/updates/oh-my-opensnap-1.0.105.zip" type="application/octet-stream" sparkle:edSignature="rXjyJhjQzgfmTsingll22J1kTJ9HkJlrL9wrrgTQOVoKqh0q0Z5ieQ16uIj8TnR9e6wIG5y/M9rX33R/DBAoAA==" length="5391911" />
     </item>
   </channel>
 </rss>
