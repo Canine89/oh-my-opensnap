@@ -8,6 +8,8 @@ final class MenuBarController: NSObject {
     private var captureItem: NSMenuItem?
     private var pauseVideoItem: NSMenuItem?
     private var stopVideoItem: NSMenuItem?
+    private var recordingRedPenItem: NSMenuItem?
+    private var clearRecordingRedPenItem: NSMenuItem?
     private var finishScrollItem: NSMenuItem?
     private var cancelScrollItem: NSMenuItem?
     private var redPenModeItem: NSMenuItem?
@@ -64,6 +66,8 @@ final class MenuBarController: NSObject {
         menu.addItem(NSMenuItem.sectionHeader(title: Brand.name))
         captureItem = addItem(to: menu, title: loc("Capture", "캡처"), action: #selector(captureArea))
         pauseVideoItem = addItem(to: menu, title: pauseVideoTitle(), action: #selector(toggleVideoPause))
+        recordingRedPenItem = addItem(to: menu, title: loc("Red Pen Drawing", "빨간펜 그리기"), action: #selector(toggleRecordingRedPen))
+        clearRecordingRedPenItem = addItem(to: menu, title: loc("Clear Red Pen", "빨간펜 지우기"), action: #selector(clearRecordingRedPen))
         stopVideoItem = addItem(to: menu, title: loc("Stop Recording", "촬영 중지"), action: #selector(stopVideo))
         finishScrollItem = addItem(to: menu, title: loc("Finish Scroll Capture", "스크롤 캡처 완료"), action: #selector(finishScrollCapture))
         cancelScrollItem = addItem(to: menu, title: loc("Cancel Scroll Capture", "스크롤 캡처 취소"), action: #selector(cancelScrollCapture))
@@ -129,6 +133,11 @@ final class MenuBarController: NSObject {
         pauseVideoItem?.title = pauseVideoTitle()
         pauseVideoItem?.isEnabled = isRecording
         pauseVideoItem?.isHidden = !isRecording
+        recordingRedPenItem?.isEnabled = isRecording
+        recordingRedPenItem?.isHidden = !isRecording
+        recordingRedPenItem?.state = controller.isRedPenDrawing ? .on : .off
+        clearRecordingRedPenItem?.isEnabled = isRecording && controller.hasAnnotations
+        clearRecordingRedPenItem?.isHidden = !isRecording
         stopVideoItem?.isEnabled = isRecording
         stopVideoItem?.isHidden = !isRecording
 
@@ -205,6 +214,14 @@ final class MenuBarController: NSObject {
 
     @objc private func toggleVideoPause() {
         VideoRecordingController.shared.togglePause()
+    }
+
+    @objc private func toggleRecordingRedPen() {
+        VideoRecordingController.shared.toggleRedPenDrawing()
+    }
+
+    @objc private func clearRecordingRedPen() {
+        VideoRecordingController.shared.clearAnnotations()
     }
 
     @objc private func stopVideo() {

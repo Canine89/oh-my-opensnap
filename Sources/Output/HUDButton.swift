@@ -13,7 +13,9 @@ final class HUDButton: NSButton {
         case destructive
     }
 
-    private let role: Role
+    var role: Role {
+        didSet { needsDisplay = true }
+    }
     private var symbolImage: NSImage?
     private var hovering = false {
         didSet { needsDisplay = true }

@@ -15,7 +15,10 @@ final class VideoRecordingController {
     private var isShuttingDown = false
     private var hud: RecordingHUD?
     private var regionOverlay: RecordingRegionOverlay?
+    private var annotationOverlay: RecordingAnnotationOverlay?
     private(set) var isPaused = false
+    private(set) var isRedPenDrawing = false
+    var hasAnnotations: Bool { annotationOverlay?.hasStrokes ?? false }
 
     var isRecording: Bool { session.isBusy || finishTask != nil }
 
@@ -37,15 +40,34 @@ final class VideoRecordingController {
         try await session.start(recorder)
         guard session.isCurrent(recorder), session.state == .recording, !isShuttingDown else { return }
         isPaused = false
+        let initialRedPen = Settings.shared.instantRedPenMode
+        isRedPenDrawing = initialRedPen
         let regionOverlay = RecordingRegionOverlay(displayID: displayID, captureRect: rect.integral)
         self.regionOverlay = regionOverlay
-        let hud = RecordingHUD(onPauseToggle: { [weak self] in
+        let annotationOverlay = RecordingAnnotationOverlay(displayID: displayID,
+                                                           captureRect: rect.integral,
+                                                           initialDrawingEnabled: initialRedPen)
+        self.annotationOverlay = annotationOverlay
+        let hud = RecordingHUD(initialRedPenEnabled: initialRedPen,
+                               onToggleRedPen: { [weak self] in
+            self?.toggleRedPenDrawing()
+        }, onClearAnnotations: { [weak self] in
+            self?.clearAnnotations()
+        }, onPauseToggle: { [weak self] in
             self?.togglePause()
         }, onStop: { [weak self] in
             self?.stop()
         })
         self.hud = hud
+        annotationOverlay?.onStrokesChanged = { [weak self] hasStrokes in
+            self?.hud?.setHasAnnotations(hasStrokes)
+            NotificationCenter.default.post(name: .videoRecordingStateDidChange, object: nil)
+        }
+        annotationOverlay?.onRequestDisableDrawing = { [weak self] in
+            self?.setRedPenDrawing(false)
+        }
         regionOverlay?.show()
+        annotationOverlay?.show()
         hud.show()
         LibraryWindowController.shared.restoreAfterCapture()
         NotificationCenter.default.post(name: .videoRecordingStateDidChange, object: nil)
@@ -59,6 +81,24 @@ final class VideoRecordingController {
         isPaused.toggle()
         session.setPaused(isPaused)
         hud?.setPaused(isPaused)
+        NotificationCenter.default.post(name: .videoRecordingStateDidChange, object: nil)
+    }
+
+    func toggleRedPenDrawing() {
+        setRedPenDrawing(!isRedPenDrawing)
+    }
+
+    func setRedPenDrawing(_ enabled: Bool) {
+        guard session.state == .recording else { return }
+        isRedPenDrawing = enabled
+        annotationOverlay?.isDrawingEnabled = enabled
+        hud?.setRedPenEnabled(enabled)
+        NotificationCenter.default.post(name: .videoRecordingStateDidChange, object: nil)
+    }
+
+    func clearAnnotations() {
+        annotationOverlay?.clearAllStrokes()
+        hud?.setHasAnnotations(false)
         NotificationCenter.default.post(name: .videoRecordingStateDidChange, object: nil)
     }
 
@@ -90,8 +130,11 @@ final class VideoRecordingController {
 
     private func beginFinishing() -> Task<URL?, Error> {
         isPaused = false
+        isRedPenDrawing = false
         hud?.dismiss()
         hud = nil
+        annotationOverlay?.dismiss()
+        annotationOverlay = nil
         regionOverlay?.dismiss()
         regionOverlay = nil
         let task = Task { () throws -> URL? in

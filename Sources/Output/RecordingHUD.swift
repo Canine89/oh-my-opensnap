@@ -3,10 +3,15 @@ import AppKit
 @MainActor
 final class RecordingHUD {
     private let panel: RecordingPanel
+    private let container: HUDSurfaceView
     private let timeLabel = NSTextField(labelWithString: "00:00")
     private let statusLabel = NSTextField(labelWithString: loc("Recording", "촬영 중"))
+    private let redPenButton: HUDButton
+    private let clearButton: HUDButton
     private let pauseButton = HUDButton(title: loc("Pause", "일시정지"))
     private let stopButton = HUDButton(title: loc("Stop", "중지"), role: .destructive)
+    private let onToggleRedPen: () -> Void
+    private let onClearAnnotations: () -> Void
     private let onPauseToggle: () -> Void
     private let onStop: () -> Void
 
@@ -16,25 +21,33 @@ final class RecordingHUD {
     private var pausedDuration: TimeInterval = 0
     private var isPaused = false
 
-    init(onPauseToggle: @escaping () -> Void, onStop: @escaping () -> Void) {
+    init(initialRedPenEnabled: Bool = false,
+         onToggleRedPen: @escaping () -> Void,
+         onClearAnnotations: @escaping () -> Void,
+         onPauseToggle: @escaping () -> Void,
+         onStop: @escaping () -> Void) {
+        self.onToggleRedPen = onToggleRedPen
+        self.onClearAnnotations = onClearAnnotations
         self.onPauseToggle = onPauseToggle
         self.onStop = onStop
 
-        let size = NSSize(width: 330, height: 58)
-        let screen = NSScreen.main ?? NSScreen.screens.first
-        let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        let frame = NSRect(x: visible.midX - size.width / 2,
-                           y: visible.minY + 22,
-                           width: size.width,
-                           height: size.height)
+        redPenButton = HUDButton(title: initialRedPenEnabled ? loc("Red Pen ON", "빨간펜 ON") : loc("Red Pen", "빨간펜"),
+                                 role: initialRedPenEnabled ? .primary : .secondary,
+                                 symbol: "pencil.tip")
+        clearButton = HUDButton(title: loc("Clear", "지우기"),
+                                role: .tertiary,
+                                symbol: "eraser")
+        clearButton.isEnabled = false
 
-        panel = RecordingPanel(contentRect: frame,
+        container = HUDSurfaceView(frame: NSRect(x: 0, y: 0, width: 520, height: 58))
+        panel = RecordingPanel(contentRect: container.frame,
                                styleMask: [.borderless, .nonactivatingPanel],
                                backing: .buffered,
                                defer: false)
         panel.isOpaque = false
         panel.backgroundColor = .clear
-        panel.level = .screenSaver
+        // RecordingAnnotationOverlay(.screenSaver + 1) 위에 떠서 그리기 모드에서도 항상 클릭 가능하게 한다.
+        panel.level = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 2)
         panel.hasShadow = true
         panel.hidesOnDeactivate = false
         panel.isMovableByWindowBackground = true
@@ -42,7 +55,9 @@ final class RecordingHUD {
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         panel.sharingType = .none
 
-        buildContent(size: size)
+        buildContent()
+        setRedPenEnabled(initialRedPenEnabled)
+        placeAtBottomCenter()
     }
 
     func show() {
@@ -72,6 +87,20 @@ final class RecordingHUD {
             pauseButton.title = loc("Pause", "일시정지")
         }
         updateTime()
+        resizeToFitKeepingCenter()
+    }
+
+    func setRedPenEnabled(_ enabled: Bool) {
+        redPenButton.role = enabled ? .primary : .secondary
+        redPenButton.title = enabled ? loc("Red Pen ON", "빨간펜 ON") : loc("Red Pen", "빨간펜")
+        redPenButton.toolTip = enabled
+            ? loc("Drawing with Red Pen — ⌘Z to undo, Esc to return to mouse control", "빨간펜 그리기 중 — ⌘Z 되돌리기 · Esc로 마우스 조작 복귀")
+            : loc("Draw directly on the recording area with the red freehand pen", "녹화 영역 위에 빨간 자유 펜으로 바로 그리기")
+        resizeToFitKeepingCenter()
+    }
+
+    func setHasAnnotations(_ hasAnnotations: Bool) {
+        clearButton.isEnabled = hasAnnotations
     }
 
     func dismiss() {
@@ -81,8 +110,7 @@ final class RecordingHUD {
         panel.close()
     }
 
-    private func buildContent(size: NSSize) {
-        let container = HUDSurfaceView(frame: NSRect(origin: .zero, size: size))
+    private func buildContent() {
         container.movesWindowOnDrag = true
 
         let dot = NSView()
@@ -98,7 +126,17 @@ final class RecordingHUD {
         timeLabel.font = .monospacedDigitSystemFont(ofSize: 13, weight: .semibold)
         timeLabel.textColor = .white
         timeLabel.alignment = .right
-        timeLabel.widthAnchor.constraint(equalToConstant: 54).isActive = true
+        timeLabel.widthAnchor.constraint(equalToConstant: 48).isActive = true
+
+        let sep1 = makeDivider()
+        let sep2 = makeDivider()
+
+        redPenButton.target = self
+        redPenButton.action = #selector(toggleRedPen)
+
+        clearButton.target = self
+        clearButton.action = #selector(clearAnnotations)
+        clearButton.toolTip = loc("Clear all red pen strokes on screen", "화면에 그린 빨간펜 표시 모두 지우기")
 
         pauseButton.target = self
         pauseButton.action = #selector(togglePause)
@@ -106,22 +144,62 @@ final class RecordingHUD {
         stopButton.target = self
         stopButton.action = #selector(stop)
 
-        let stack = NSStackView(views: [dot, statusLabel, timeLabel, pauseButton, stopButton])
+        let stack = NSStackView(views: [dot, statusLabel, timeLabel, sep1, redPenButton, clearButton, sep2, pauseButton, stopButton])
         stack.orientation = .horizontal
         stack.alignment = .centerY
-        stack.spacing = 10
+        stack.spacing = 8
+        stack.setCustomSpacing(6, after: dot)
+        stack.setCustomSpacing(6, after: redPenButton)
         stack.translatesAutoresizingMaskIntoConstraints = false
         container.addSubview(stack)
 
         NSLayoutConstraint.activate([
             dot.widthAnchor.constraint(equalToConstant: 10),
             dot.heightAnchor.constraint(equalToConstant: 10),
-            stack.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 16),
+            stack.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 15),
             stack.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -14),
-            stack.centerYAnchor.constraint(equalTo: container.centerYAnchor)
+            stack.topAnchor.constraint(equalTo: container.topAnchor, constant: 11),
+            stack.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -11)
         ])
 
         panel.contentView = container
+        container.layoutSubtreeIfNeeded()
+        let size = container.fittingSize
+        panel.setContentSize(NSSize(width: ceil(size.width), height: max(58, ceil(size.height))))
+    }
+
+    private func makeDivider() -> NSView {
+        let divider = NSView()
+        divider.translatesAutoresizingMaskIntoConstraints = false
+        divider.wantsLayer = true
+        divider.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.14).cgColor
+        NSLayoutConstraint.activate([
+            divider.widthAnchor.constraint(equalToConstant: 1),
+            divider.heightAnchor.constraint(equalToConstant: 22)
+        ])
+        return divider
+    }
+
+    private func placeAtBottomCenter() {
+        let screen = NSScreen.main ?? NSScreen.screens.first
+        let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let size = panel.frame.size
+        let frame = NSRect(x: visible.midX - size.width / 2,
+                           y: visible.minY + 22,
+                           width: size.width,
+                           height: size.height)
+        panel.setFrame(frame, display: false)
+    }
+
+    private func resizeToFitKeepingCenter() {
+        container.layoutSubtreeIfNeeded()
+        let size = container.fittingSize
+        let newWidth = ceil(size.width)
+        let newHeight = max(58, ceil(size.height))
+        let old = panel.frame
+        guard abs(old.width - newWidth) > 0.5 || abs(old.height - newHeight) > 0.5 else { return }
+        let updated = NSRect(x: old.midX - newWidth / 2, y: old.minY, width: newWidth, height: newHeight)
+        panel.setFrame(updated, display: true)
     }
 
     private func updateTime() {
@@ -131,6 +209,14 @@ final class RecordingHUD {
         let minutes = totalSeconds / 60
         let seconds = totalSeconds % 60
         timeLabel.stringValue = String(format: "%02d:%02d", minutes, seconds)
+    }
+
+    @objc private func toggleRedPen() {
+        onToggleRedPen()
+    }
+
+    @objc private func clearAnnotations() {
+        onClearAnnotations()
     }
 
     @objc private func togglePause() {

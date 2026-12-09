@@ -191,7 +191,7 @@ final class PreferencesWindowController: NSObject, NSWindowDelegate {
                                    target: self, action: #selector(toggleInstantRedPen(_:)))
         redPenCheck.state = Settings.shared.instantRedPenMode ? .on : .off
         instantRedPenCheck = redPenCheck
-        let redPenHint = AppAppearance.secondaryText(loc("When checked, capturing immediately opens the editor with the red freehand pen ready so you can mark right away.", "체크하면 캡처하자마자 편집기가 열리고 빨간 자유 펜이 즉시 선택되어 마우스로 바로 표시할 수 있습니다."))
+        let redPenHint = AppAppearance.secondaryText(loc("When checked, still captures open with the red freehand pen ready right away, and video recordings start with live Red Pen drawing enabled on screen.", "체크하면 정지 캡처 직후와 동영상 녹화 시작 시 빨간 자유 펜이 즉시 켜져 마우스로 바로 표시할 수 있습니다."))
         let redPenRow = NSStackView(views: [redPenCheck, redPenHint])
         redPenRow.orientation = .vertical
         redPenRow.alignment = .leading

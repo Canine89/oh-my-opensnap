@@ -569,8 +569,8 @@ final class LibraryWindowController: NSObject, NSWindowDelegate, NSCollectionVie
         redPenCheckbox.target = self
         redPenCheckbox.action = #selector(redPenToggleChanged(_:))
         redPenCheckbox.state = Settings.shared.instantRedPenMode ? .on : .off
-        redPenCheckbox.toolTip = loc("When checked, capturing opens the editor with the red freehand pen ready right away",
-                                     "체크하면 캡처하자마자 빨간 자유 펜이 즉시 켜져 마우스로 바로 표시할 수 있습니다")
+        redPenCheckbox.toolTip = loc("When checked, still captures open with the red freehand pen ready, and video recordings start with live Red Pen drawing on screen",
+                                     "체크하면 정지 캡처 직후와 동영상 녹화 시작 시 빨간 자유 펜이 즉시 켜져 마우스로 바로 표시할 수 있습니다")
 
         let iconConfig = NSImage.SymbolConfiguration(pointSize: 12, weight: .semibold)
             .applying(NSImage.SymbolConfiguration(paletteColors: [Brand.red]))

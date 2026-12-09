@@ -362,6 +362,61 @@ final class RecordingTests: XCTestCase {
         XCTAssertEqual(CMFormatDescriptionGetMediaSubType(description), kCMVideoCodecType_HEVC)
     }
 
+    @MainActor
+    func testRecordingAnnotationCanvasDrawsUndoesClearsAndRespectsToggle() throws {
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 200, height: 200),
+                              styleMask: [.borderless], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+
+        let canvas = RecordingAnnotationCanvasView(frame: CGRect(x: 0, y: 0, width: 200, height: 200))
+        window.contentView = canvas
+
+        func mouse(_ type: NSEvent.EventType, at point: CGPoint) -> NSEvent {
+            NSEvent.mouseEvent(with: type, location: canvas.convert(point, to: nil), modifierFlags: [],
+                               timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                               eventNumber: 0, clickCount: 1, pressure: 1)!
+        }
+
+        var strokeStates: [Bool] = []
+        canvas.onStrokesChanged = { strokeStates.append($0) }
+
+        // 그리기 OFF 상태에서는 마우스 드래그가 획을 추가하지 않는다
+        canvas.isDrawingEnabled = false
+        canvas.mouseDown(with: mouse(.leftMouseDown, at: CGPoint(x: 20, y: 20)))
+        canvas.mouseDragged(with: mouse(.leftMouseDragged, at: CGPoint(x: 80, y: 20)))
+        canvas.mouseUp(with: mouse(.leftMouseUp, at: CGPoint(x: 80, y: 20)))
+        XCTAssertEqual(canvas.strokeCount, 0)
+        XCTAssertFalse(canvas.hasStrokes)
+
+        // 그리기 ON 상태에서 두 획을 연속으로 그린다
+        canvas.isDrawingEnabled = true
+        canvas.mouseDown(with: mouse(.leftMouseDown, at: CGPoint(x: 20, y: 40)))
+        canvas.mouseDragged(with: mouse(.leftMouseDragged, at: CGPoint(x: 60, y: 40)))
+        canvas.mouseDragged(with: mouse(.leftMouseDragged, at: CGPoint(x: 100, y: 40)))
+        canvas.mouseUp(with: mouse(.leftMouseUp, at: CGPoint(x: 100, y: 40)))
+        XCTAssertEqual(canvas.strokeCount, 1)
+        XCTAssertTrue(canvas.hasStrokes)
+
+        canvas.mouseDown(with: mouse(.leftMouseDown, at: CGPoint(x: 40, y: 80)))
+        canvas.mouseDragged(with: mouse(.leftMouseDragged, at: CGPoint(x: 40, y: 140)))
+        canvas.mouseUp(with: mouse(.leftMouseUp, at: CGPoint(x: 40, y: 140)))
+        XCTAssertEqual(canvas.strokeCount, 2)
+
+        // 그리기 OFF로 전환해도 기존에 그린 빨간펜 표시는 그대로 남는다
+        canvas.isDrawingEnabled = false
+        XCTAssertEqual(canvas.strokeCount, 2)
+
+        // 마지막 획 되돌리기 → 1개 남음, 전체 지우기 → 0개
+        canvas.undoLastStroke()
+        XCTAssertEqual(canvas.strokeCount, 1)
+        XCTAssertTrue(canvas.hasStrokes)
+        canvas.clearAllStrokes()
+        XCTAssertEqual(canvas.strokeCount, 0)
+        XCTAssertFalse(canvas.hasStrokes)
+        XCTAssertEqual(strokeStates.last, false)
+    }
+
     private static func temporaryMP4URL() -> URL {
         FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".mp4")
     }

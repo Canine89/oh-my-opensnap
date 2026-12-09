@@ -52,6 +52,7 @@ targets:
       - path: Sources/Overlay/OverlayWindow.swift
       - path: Sources/Overlay/OverlayView.swift
       - path: Sources/Output/HUDThumbnail.swift
+      - path: Sources/Output/RecordingAnnotationOverlay.swift
       - path: Sources/Geometry/ScreenGeometry.swift
       - path: Sources/Geometry/SelectionDamage.swift
       - path: Sources/Geometry/LoupeLayout.swift
