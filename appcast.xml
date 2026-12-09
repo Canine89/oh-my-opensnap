@@ -6,18 +6,18 @@
     <description>oh-my-opensnap 업데이트</description>
     <language>ko</language>
     <item>
-      <title>1.0.105</title>
-      <pubDate>수, 09 12월 2026 05:47:26 +0000</pubDate>
-      <sparkle:version>106</sparkle:version>
-      <sparkle:shortVersionString>1.0.105</sparkle:shortVersionString>
+      <title>1.0.106</title>
+      <pubDate>수, 09 12월 2026 05:58:15 +0000</pubDate>
+      <sparkle:version>107</sparkle:version>
+      <sparkle:shortVersionString>1.0.106</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-      <description><![CDATA[<h2>oh-my-opensnap 1.0.105</h2>
+      <description><![CDATA[<h2>oh-my-opensnap 1.0.106</h2>
 <ul>
-<li>캡처하자마자 마우스로 바로 표시할 수 있는 "빨간펜 자유모드" 추가 — 편집기 주석 도구에 부드러운 자유 펜(단축키 `P`)을 추가하고, 라이브러리 툴바·메뉴 막대·설정 창의 토글 체크박스를 켜면 캡처 직후 편집기가 열리며 빨간 자유 펜이 즉시 선택되어 바로 동그라미·밑줄·체크를 그릴 수 있음 (기존 획 위에도 끊김 없이 덧그리기 가능, 선택 도구 `V`로 이동·삭제·사이드카 저장 모두 지원)</li>
-<li>스크롤 캡처 진행 중 어느 앱(Safari·Chrome 등)에 포커스가 있든 키보드 `Enter`(`⏎`)를 누르면 즉시 캡처를 끝내고 캡처본을 라이브러리에 저장·복사하도록 전역 단축키 가로채기 적용 (`Esc` 전역 취소 지원, 접근성 권한 불필요)</li>
-<li>스크롤 캡처 진행 HUD에서 별도 중지 버튼을 빼고 `[완료 ⏎]`·`[취소 Esc]` 중심으로 더 작고 간결하게 정리</li>
+<li>동영상 녹화 중에도 화면 위에 직접 빨간펜으로 판서하며 녹화할 수 있는 기능 추가 — 녹화 컨트롤 바의 `빨간펜` 버튼(또는 메뉴 막대 `빨간펜 그리기`)으로 언제든 그리기 모드 ON/OFF 전환 가능</li>
+<li>녹화 중 그린 빨간펜 표시는 실시간으로 영상에 그대로 담기며, 그리기 모드를 꺼도 기존 표시는 유지된 채 아래 앱을 클릭·스크롤할 수 있고 `지우기` 버튼이나 `⌘Z`(되돌리기)로 깔끔하게 정리 가능</li>
+<li>`바로 빨간펜` 토글이 켜져 있으면 동영상 녹화를 시작하자마자 빨간펜 그리기 모드가 자동으로 활성화</li>
 </ul>]]></description>
-      <enclosure url="https://raw.githubusercontent.com/Canine89/oh-my-opensnap/main/updates/oh-my-opensnap-1.0.105.zip" type="application/octet-stream" sparkle:edSignature="rXjyJhjQzgfmTsingll22J1kTJ9HkJlrL9wrrgTQOVoKqh0q0Z5ieQ16uIj8TnR9e6wIG5y/M9rX33R/DBAoAA==" length="5391911" />
+      <enclosure url="https://raw.githubusercontent.com/Canine89/oh-my-opensnap/main/updates/oh-my-opensnap-1.0.106.zip" type="application/octet-stream" sparkle:edSignature="fTIBYvt0tKxCN+UxlyjW6WN0NpKkCohKOqz/qFlz8sWW8EwM3XvIlITafKULY6z4RGsPM8/w6yHcPy8qr1UjAQ==" length="5404077" />
     </item>
   </channel>
 </rss>
