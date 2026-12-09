@@ -187,11 +187,11 @@ final class PreferencesWindowController: NSObject, NSWindowDelegate {
         let sound = checkbox(loc("Play sound on capture", "캡처 시 소리 재생"), on: Settings.shared.playSound, action: #selector(toggleSound(_:)))
         let openLibrary = checkbox(loc("Open library after capture", "캡처 후 라이브러리 자동으로 열기"),
                                    on: Settings.shared.openLibraryAfterCapture, action: #selector(toggleOpenLibrary(_:)))
-        let redPenCheck = NSButton(checkboxWithTitle: loc("Instant Red Pen mode after capture", "캡처 후 바로 빨간펜 자유모드"),
+        let redPenCheck = NSButton(checkboxWithTitle: loc("Start video recording with Red Pen freehand mode", "영상 촬영 시 바로 빨간펜 자유모드 켜기"),
                                    target: self, action: #selector(toggleInstantRedPen(_:)))
         redPenCheck.state = Settings.shared.instantRedPenMode ? .on : .off
         instantRedPenCheck = redPenCheck
-        let redPenHint = AppAppearance.secondaryText(loc("When checked, still captures open with the red freehand pen ready right away, and video recordings start with live Red Pen drawing enabled on screen.", "체크하면 정지 캡처 직후와 동영상 녹화 시작 시 빨간 자유 펜이 즉시 켜져 마우스로 바로 표시할 수 있습니다."))
+        let redPenHint = AppAppearance.secondaryText(loc("When checked, starting video recording immediately turns on live Red Pen drawing on screen so you can mark right away with the mouse.", "체크하면 영상 촬영을 시작하자마자 화면 위에 빨간펜 자유모드가 즉시 켜져 마우스로 바로 표시하며 녹화할 수 있습니다."))
         let redPenRow = NSStackView(views: [redPenCheck, redPenHint])
         redPenRow.orientation = .vertical
         redPenRow.alignment = .leading

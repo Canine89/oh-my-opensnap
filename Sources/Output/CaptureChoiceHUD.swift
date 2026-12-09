@@ -62,6 +62,7 @@ final class CaptureChoiceHUD {
     private let targetLabel = NSTextField(labelWithString: "")
     private let sizeLabel = NSTextField(labelWithString: "")
     private let scaleChip = ChipLabel()
+    private let redPenToggle = NSButton(checkboxWithTitle: "", target: nil, action: nil)
 
     init(anchor: CGRect,
          context: Context,
@@ -269,9 +270,43 @@ final class CaptureChoiceHUD {
         actions.setCustomSpacing(6, after: videoButton)
         actions.translatesAutoresizingMaskIntoConstraints = false
 
+        // 하단 보조 행 — 영상 촬영 시작 시 바로 빨간펜 자유모드 체크 토글
+        let penIconConfig = NSImage.SymbolConfiguration(pointSize: 11.5, weight: .semibold)
+            .applying(NSImage.SymbolConfiguration(paletteColors: [Brand.red]))
+        let penIconImg = NSImage(systemSymbolName: "pencil.tip", accessibilityDescription: nil)?
+            .withSymbolConfiguration(penIconConfig)
+        penIconImg?.isTemplate = false
+        let penIcon = NSImageView(image: penIconImg ?? NSImage())
+        penIcon.setContentHuggingPriority(.required, for: .horizontal)
+
+        redPenToggle.title = loc("Start video recording with Red Pen freehand mode", "영상 촬영 시 바로 빨간펜 자유모드 켜기")
+        redPenToggle.font = .systemFont(ofSize: 11.5, weight: .medium)
+        redPenToggle.controlSize = .small
+        redPenToggle.contentTintColor = .white
+        redPenToggle.state = Settings.shared.instantRedPenMode ? .on : .off
+        redPenToggle.target = self
+        redPenToggle.action = #selector(toggleVideoRedPenMode(_:))
+        redPenToggle.toolTip = loc("When checked, starting video recording immediately lets you draw on screen with the red freehand pen",
+                                   "체크하면 영상 촬영을 시작하자마자 마우스로 화면 위에 바로 빨간펜으로 표시할 수 있습니다")
+        let toggleAttr = NSAttributedString(
+            string: redPenToggle.title,
+            attributes: [
+                .font: NSFont.systemFont(ofSize: 11.5, weight: .medium),
+                .foregroundColor: NSColor.white.withAlphaComponent(0.84)
+            ]
+        )
+        redPenToggle.attributedTitle = toggleAttr
+
+        let redPenRow = NSStackView(views: [redPenToggle, penIcon])
+        redPenRow.orientation = .horizontal
+        redPenRow.alignment = .centerY
+        redPenRow.spacing = 5
+        redPenRow.translatesAutoresizingMaskIntoConstraints = false
+
         container.addSubview(info)
         container.addSubview(divider)
         container.addSubview(actions)
+        container.addSubview(redPenRow)
 
         let padX: CGFloat = 12
         NSLayoutConstraint.activate([
@@ -291,7 +326,10 @@ final class CaptureChoiceHUD {
             actions.topAnchor.constraint(equalTo: divider.bottomAnchor, constant: 10),
             actions.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: padX),
             actions.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -padX),
-            actions.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -12),
+
+            redPenRow.topAnchor.constraint(equalTo: actions.bottomAnchor, constant: 8),
+            redPenRow.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: padX + 2),
+            redPenRow.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -10),
             container.widthAnchor.constraint(greaterThanOrEqualToConstant: Self.minimumWidth)
         ])
 
@@ -329,6 +367,10 @@ final class CaptureChoiceHUD {
     }
 
     // MARK: 동작
+
+    @objc private func toggleVideoRedPenMode(_ sender: NSButton) {
+        Settings.shared.instantRedPenMode = (sender.state == .on)
+    }
 
     @objc private func captureImage() {
         guard !decided else { return }

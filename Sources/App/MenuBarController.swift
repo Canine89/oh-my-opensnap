@@ -73,7 +73,7 @@ final class MenuBarController: NSObject {
         cancelScrollItem = addItem(to: menu, title: loc("Cancel Scroll Capture", "스크롤 캡처 취소"), action: #selector(cancelScrollCapture))
         addItem(to: menu, title: loc("Library…", "라이브러리…"), action: #selector(openLibrary), key: "l")
         redPenModeItem = addItem(to: menu,
-                                 title: loc("Instant Red Pen Mode", "캡처 후 바로 빨간펜"),
+                                 title: loc("Start Video with Red Pen", "영상 촬영 시 바로 빨간펜"),
                                  action: #selector(toggleInstantRedPenMode))
         menu.addItem(.separator())
         addItem(to: menu, title: loc("Settings…", "설정…"), action: #selector(openPreferences), key: ",")

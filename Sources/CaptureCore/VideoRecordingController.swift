@@ -51,6 +51,8 @@ final class VideoRecordingController {
         let hud = RecordingHUD(initialRedPenEnabled: initialRedPen,
                                onToggleRedPen: { [weak self] in
             self?.toggleRedPenDrawing()
+        }, onUndoAnnotation: { [weak self] in
+            self?.undoAnnotation()
         }, onClearAnnotations: { [weak self] in
             self?.clearAnnotations()
         }, onPauseToggle: { [weak self] in
@@ -93,6 +95,12 @@ final class VideoRecordingController {
         isRedPenDrawing = enabled
         annotationOverlay?.isDrawingEnabled = enabled
         hud?.setRedPenEnabled(enabled)
+        NotificationCenter.default.post(name: .videoRecordingStateDidChange, object: nil)
+    }
+
+    func undoAnnotation() {
+        annotationOverlay?.undoLastStroke()
+        hud?.setHasAnnotations(hasAnnotations)
         NotificationCenter.default.post(name: .videoRecordingStateDidChange, object: nil)
     }
 

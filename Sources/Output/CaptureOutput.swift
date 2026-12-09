@@ -11,8 +11,7 @@ enum CaptureOutput {
         let capturedAt = Date()
 
         // PNG 인코딩과 HUD 썸네일 축소는 메인 밖에서 — 큰 Retina 캡처의 멈춤과 메모리 피크를 줄인다.
-        let instantRedPen = Settings.shared.instantRedPenMode
-        let openLibrary = Settings.shared.openLibraryAfterCapture || instantRedPen
+        let openLibrary = Settings.shared.openLibraryAfterCapture
         encodeQueue.async {
             let pngData = pngDataPreservingAlpha(from: cgImage, scale: scale)
             let thumbnail = HUDThumbnail.make(from: cgImage)
@@ -25,11 +24,7 @@ enum CaptureOutput {
                 if playSound { NSSound(named: NSSound.Name("Pop"))?.play() }
                 ThumbnailHUD.show(thumbnail)
                 CaptureLibrary.shared.save(pngData: pngData, date: capturedAt) { url, error in
-                    let showSaved = {
-                        if openLibrary {
-                            LibraryWindowController.shared.showWindow(selecting: url, activateRedPen: instantRedPen)
-                        }
-                    }
+                    let showSaved = { if openLibrary { LibraryWindowController.shared.showWindow(selecting: url) } }
                     // 저장 실패 뒤 [다시 시도]로 저장되면 정상 저장과 같이 새 캡처를 보여준다.
                     if let error { SaveRecoveryController.shared.show(error, onSaved: showSaved) } else { showSaved() }
                 }

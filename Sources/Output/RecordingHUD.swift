@@ -7,10 +7,12 @@ final class RecordingHUD {
     private let timeLabel = NSTextField(labelWithString: "00:00")
     private let statusLabel = NSTextField(labelWithString: loc("Recording", "촬영 중"))
     private let redPenButton: HUDButton
+    private let undoButton: HUDButton
     private let clearButton: HUDButton
     private let pauseButton = HUDButton(title: loc("Pause", "일시정지"))
     private let stopButton = HUDButton(title: loc("Stop", "중지"), role: .destructive)
     private let onToggleRedPen: () -> Void
+    private let onUndoAnnotation: () -> Void
     private let onClearAnnotations: () -> Void
     private let onPauseToggle: () -> Void
     private let onStop: () -> Void
@@ -23,10 +25,12 @@ final class RecordingHUD {
 
     init(initialRedPenEnabled: Bool = false,
          onToggleRedPen: @escaping () -> Void,
+         onUndoAnnotation: @escaping () -> Void,
          onClearAnnotations: @escaping () -> Void,
          onPauseToggle: @escaping () -> Void,
          onStop: @escaping () -> Void) {
         self.onToggleRedPen = onToggleRedPen
+        self.onUndoAnnotation = onUndoAnnotation
         self.onClearAnnotations = onClearAnnotations
         self.onPauseToggle = onPauseToggle
         self.onStop = onStop
@@ -34,6 +38,10 @@ final class RecordingHUD {
         redPenButton = HUDButton(title: initialRedPenEnabled ? loc("Red Pen ON", "빨간펜 ON") : loc("Red Pen", "빨간펜"),
                                  role: initialRedPenEnabled ? .primary : .secondary,
                                  symbol: "pencil.tip")
+        undoButton = HUDButton(title: loc("Undo", "되돌리기"),
+                               role: .tertiary,
+                               symbol: "arrow.uturn.backward")
+        undoButton.isEnabled = false
         clearButton = HUDButton(title: loc("Clear", "지우기"),
                                 role: .tertiary,
                                 symbol: "eraser")
@@ -100,6 +108,7 @@ final class RecordingHUD {
     }
 
     func setHasAnnotations(_ hasAnnotations: Bool) {
+        undoButton.isEnabled = hasAnnotations
         clearButton.isEnabled = hasAnnotations
     }
 
@@ -134,6 +143,10 @@ final class RecordingHUD {
         redPenButton.target = self
         redPenButton.action = #selector(toggleRedPen)
 
+        undoButton.target = self
+        undoButton.action = #selector(undoAnnotation)
+        undoButton.toolTip = loc("Undo last red pen stroke (⌘Z)", "마지막 빨간펜 획 되돌리기 (⌘Z)")
+
         clearButton.target = self
         clearButton.action = #selector(clearAnnotations)
         clearButton.toolTip = loc("Clear all red pen strokes on screen", "화면에 그린 빨간펜 표시 모두 지우기")
@@ -144,12 +157,13 @@ final class RecordingHUD {
         stopButton.target = self
         stopButton.action = #selector(stop)
 
-        let stack = NSStackView(views: [dot, statusLabel, timeLabel, sep1, redPenButton, clearButton, sep2, pauseButton, stopButton])
+        let stack = NSStackView(views: [dot, statusLabel, timeLabel, sep1, redPenButton, undoButton, clearButton, sep2, pauseButton, stopButton])
         stack.orientation = .horizontal
         stack.alignment = .centerY
         stack.spacing = 8
         stack.setCustomSpacing(6, after: dot)
-        stack.setCustomSpacing(6, after: redPenButton)
+        stack.setCustomSpacing(4, after: redPenButton)
+        stack.setCustomSpacing(2, after: undoButton)
         stack.translatesAutoresizingMaskIntoConstraints = false
         container.addSubview(stack)
 
@@ -213,6 +227,10 @@ final class RecordingHUD {
 
     @objc private func toggleRedPen() {
         onToggleRedPen()
+    }
+
+    @objc private func undoAnnotation() {
+        onUndoAnnotation()
     }
 
     @objc private func clearAnnotations() {

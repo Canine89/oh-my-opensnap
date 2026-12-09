@@ -7,6 +7,10 @@ import AppKit
 ///   이미 그려 둔 빨간펜 표시는 지우기 전까지 화면과 영상에 그대로 유지한다.
 @MainActor
 final class RecordingAnnotationOverlay {
+    /// macOS WindowServer는 완전 투명(alpha == 0) 창 픽셀에서 마우스 이벤트를 아래 창으로 통과시킨다.
+    /// 그리기 ON 동안 1/255 이상(~0.005)의 극미세 알파로 채워 시각적 변화 없이 클릭·드래그를 확실히 받는다.
+    static let activeHitAlpha: CGFloat = 0.005
+
     private let panel: RecordingAnnotationPanel
     private let canvas: RecordingAnnotationCanvasView
 
@@ -20,6 +24,10 @@ final class RecordingAnnotationOverlay {
             guard oldValue != isDrawingEnabled else { return }
             canvas.isDrawingEnabled = isDrawingEnabled
             panel.ignoresMouseEvents = !isDrawingEnabled
+            panel.backgroundColor = isDrawingEnabled
+                ? NSColor(white: 0, alpha: Self.activeHitAlpha)
+                : .clear
+            canvas.needsDisplay = true
             if isDrawingEnabled {
                 panel.orderFrontRegardless()
             }
@@ -61,6 +69,9 @@ final class RecordingAnnotationOverlay {
         self.isDrawingEnabled = initialDrawingEnabled
         canvas.isDrawingEnabled = initialDrawingEnabled
         panel.ignoresMouseEvents = !initialDrawingEnabled
+        panel.backgroundColor = initialDrawingEnabled
+            ? NSColor(white: 0, alpha: Self.activeHitAlpha)
+            : .clear
 
         panel.onKey = { [weak self] event in
             self?.handleKey(event) ?? false
@@ -196,8 +207,12 @@ final class RecordingAnnotationCanvasView: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        NSColor.clear.setFill()
-        dirtyRect.fill()
+        // .copy 블렌드로 채워야 반복 리드로우 시 미세 알파가 누적되지 않는다.
+        let bg = isDrawingEnabled
+            ? NSColor(white: 0, alpha: RecordingAnnotationOverlay.activeHitAlpha)
+            : NSColor.clear
+        bg.setFill()
+        dirtyRect.fill(using: .copy)
 
         for stroke in strokes {
             Self.drawStroke(stroke.points, color: stroke.color, width: stroke.width)
