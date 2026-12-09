@@ -6,18 +6,19 @@
     <description>oh-my-opensnap 업데이트</description>
     <language>ko</language>
     <item>
-      <title>1.0.106</title>
-      <pubDate>수, 09 12월 2026 05:58:15 +0000</pubDate>
-      <sparkle:version>107</sparkle:version>
-      <sparkle:shortVersionString>1.0.106</sparkle:shortVersionString>
+      <title>1.0.107</title>
+      <pubDate>수, 09 12월 2026 10:05:31 +0000</pubDate>
+      <sparkle:version>108</sparkle:version>
+      <sparkle:shortVersionString>1.0.107</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-      <description><![CDATA[<h2>oh-my-opensnap 1.0.106</h2>
+      <description><![CDATA[<h2>oh-my-opensnap 1.0.107</h2>
 <ul>
-<li>동영상 녹화 중에도 화면 위에 직접 빨간펜으로 판서하며 녹화할 수 있는 기능 추가 — 녹화 컨트롤 바의 `빨간펜` 버튼(또는 메뉴 막대 `빨간펜 그리기`)으로 언제든 그리기 모드 ON/OFF 전환 가능</li>
-<li>녹화 중 그린 빨간펜 표시는 실시간으로 영상에 그대로 담기며, 그리기 모드를 꺼도 기존 표시는 유지된 채 아래 앱을 클릭·스크롤할 수 있고 `지우기` 버튼이나 `⌘Z`(되돌리기)로 깔끔하게 정리 가능</li>
-<li>`바로 빨간펜` 토글이 켜져 있으면 동영상 녹화를 시작하자마자 빨간펜 그리기 모드가 자동으로 활성화</li>
+<li>동영상 녹화 빨간펜 투명 오버레이에서 마우스 클릭·드래그가 아래 창으로 통과해 실제로 그려지지 않던 문제 수정 (실제 MP4 녹화 영상에 실시간 빨간펜 판서가 그대로 담김)</li>
+<li>영역 선택 직후 뜨는 선택 HUD에 `영상 촬영 시 바로 빨간펜 자유모드 켜기` 체크 토글을 추가해 체크 유무에 따라 촬영 시작과 동시에 마우스로 바로 화면에 표시 가능</li>
+<li>녹화 중 컨트롤 바에 `되돌리기` 버튼 추가 (`빨간펜 ON` · `되돌리기` · `지우기` · `일시정지` · `중지`)</li>
+<li>빨간펜 자동 토글을 영상 촬영 전용으로 정리하고 라이브러리 상단 툴바의 `[복사][저장][Finder][삭제]` 버튼이 밀리지 않도록 복구 (편집기 주석 도구의 자유 펜 `P`는 그대로 유지)</li>
 </ul>]]></description>
-      <enclosure url="https://raw.githubusercontent.com/Canine89/oh-my-opensnap/main/updates/oh-my-opensnap-1.0.106.zip" type="application/octet-stream" sparkle:edSignature="fTIBYvt0tKxCN+UxlyjW6WN0NpKkCohKOqz/qFlz8sWW8EwM3XvIlITafKULY6z4RGsPM8/w6yHcPy8qr1UjAQ==" length="5404077" />
+      <enclosure url="https://raw.githubusercontent.com/Canine89/oh-my-opensnap/main/updates/oh-my-opensnap-1.0.107.zip" type="application/octet-stream" sparkle:edSignature="Hq3tsuaAPvjDdIrfcr8TG2T4ReRKYd5fcqoW4SmP3sFZFmxsDnaixeDp2Up1l9QUlNsX+VT3YTetoI2dCp5+DA==" length="5404300" />
     </item>
   </channel>
 </rss>

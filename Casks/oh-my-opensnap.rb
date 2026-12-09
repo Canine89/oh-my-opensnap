@@ -1,6 +1,6 @@
 cask "oh-my-opensnap" do
-  version "1.0.106"
-  sha256 "88e4e64f1a67a859df3824424964ae64aa42c46b69769e92e13c995b4ae485ae"
+  version "1.0.107"
+  sha256 "17d67ac0e52f826c92b7065dd96bccafd8153494bf3ef451a50447190b1a5595"
 
   url "https://github.com/Canine89/oh-my-opensnap/releases/download/v#{version}/oh-my-opensnap-#{version}.dmg"
   name "oh-my-opensnap"
