@@ -45,12 +45,27 @@ final class ZoomableScrollView: NSScrollView {
             super.keyDown(with: event)
             return
         }
-        switch event.charactersIgnoringModifiers {
+        switch event.shortcutLetter {
         case "=", "+": zoomBy(1.25)
         case "-", "_": zoomBy(0.8)
         case "0":      zoomToFit()
         default:       super.keyDown(with: event)
         }
+    }
+
+    /// 캡처가 캔버스 위에 떠 보이게 하는 그림자. 문서 좌표로 그려지므로 배율의 역수로 보정해 화면상 두께를 일정하게 둔다.
+    func updateDocumentShadow() {
+        guard let document = documentView, magnification > 0, document.bounds.width > 0 else { return }
+        let unit = 1 / magnification
+        let shadow = NSShadow()
+        shadow.shadowColor = NSColor.black.withAlphaComponent(0.28)
+        shadow.shadowBlurRadius = 18 * unit
+        // 뒤집힌 좌표계(편집기)에서는 y가 아래로 자라므로 부호를 맞춰야 그림자가 아래로 진다.
+        shadow.shadowOffset = NSSize(width: 0, height: (document.isFlipped ? 5 : -5) * unit)
+        document.wantsLayer = true
+        document.clipsToBounds = false
+        document.shadow = shadow
+        document.layer?.shadowPath = CGPath(rect: document.bounds, transform: nil)
     }
 
     func zoomBy(_ factor: CGFloat) {

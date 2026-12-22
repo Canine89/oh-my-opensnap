@@ -62,12 +62,8 @@ final class ScrollCaptureHUD {
     }
 
     func show() {
-        panel.alphaValue = 0
         panel.orderFrontRegardless()
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.16
-            panel.animator().alphaValue = 1
-        }
+        Motion.popIn(container)
     }
 
     func update(pixelWidth: Int,
@@ -119,7 +115,7 @@ final class ScrollCaptureHUD {
         case 36, 76: onFinish?(); return true        // Return / Enter
         default: break
         }
-        if event.charactersIgnoringModifiers?.lowercased() == "a" {
+        if event.shortcutLetter == "a" {
             onToggleAutoScroll?()
             return true
         }

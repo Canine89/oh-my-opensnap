@@ -13,6 +13,7 @@ final class MenuBarController: NSObject {
     private var finishScrollItem: NSMenuItem?
     private var cancelScrollItem: NSMenuItem?
     private var redPenModeItem: NSMenuItem?
+    private var closePinsItem: NSMenuItem?
 
     // 녹화 경과 시간을 상태 아이콘 옆에 표시하기 위한 상태
     private var recordingTimer: Timer?
@@ -75,6 +76,7 @@ final class MenuBarController: NSObject {
         redPenModeItem = addItem(to: menu,
                                  title: loc("Start Video with Red Pen", "영상 촬영 시 바로 빨간펜"),
                                  action: #selector(toggleInstantRedPenMode))
+        closePinsItem = addItem(to: menu, title: loc("Close Pinned Images", "고정한 이미지 모두 닫기"), action: #selector(closePins))
         menu.addItem(.separator())
         addItem(to: menu, title: loc("Settings…", "설정…"), action: #selector(openPreferences), key: ",")
         // Sparkle 업데이트 확인 (타깃은 UpdaterController).
@@ -91,6 +93,7 @@ final class MenuBarController: NSObject {
         refreshVideoState()
         refreshScrollState()
         refreshRedPenModeState()
+        closePinsItem?.isHidden = PinnedImage.count == 0
     }
 
     @objc private func languageChanged() {
@@ -245,6 +248,8 @@ final class MenuBarController: NSObject {
         redPenModeItem?.state = Settings.shared.instantRedPenMode ? .on : .off
     }
 
+    @objc private func closePins() { PinnedImage.closeAll() }
+
     @objc private func showWelcome() {
         guard let button = statusItem.button else { return }
         if welcome == nil { welcome = WelcomePopover() }
@@ -262,5 +267,6 @@ extension MenuBarController: NSMenuDelegate {
         refreshVideoState()
         refreshScrollState()
         refreshRedPenModeState()
+        closePinsItem?.isHidden = PinnedImage.count == 0
     }
 }

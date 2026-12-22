@@ -10,6 +10,18 @@ enum ScreenGeometry {
         NSScreen.screens.first { $0.displayID == displayID }
     }
 
+    /// 오버레이 뷰 좌표(디스플레이 좌상단 원점, y 아래) → AppKit 화면 좌표(좌하단 원점, y 위).
+    static func screenRect(_ viewRect: CGRect, displayID: CGDirectDisplayID) -> CGRect? {
+        screen(for: displayID).map { screenRect(viewRect, screenFrame: $0.frame) }
+    }
+
+    static func screenRect(_ viewRect: CGRect, screenFrame: CGRect) -> CGRect {
+        CGRect(x: screenFrame.minX + viewRect.minX,
+               y: screenFrame.maxY - viewRect.maxY,
+               width: viewRect.width,
+               height: viewRect.height)
+    }
+
     /// AppKit 전역 원점이 있는 메인 화면 높이(point). AX 좌표를 CG 좌표로 뒤집을 때 쓴다.
     static var primaryHeight: CGFloat {
         (NSScreen.screens.first { $0.frame.origin == .zero } ?? NSScreen.main)?.frame.height ?? 0

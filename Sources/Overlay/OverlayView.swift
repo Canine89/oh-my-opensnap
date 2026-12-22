@@ -11,7 +11,7 @@ import ScreenCaptureKit
 ///   구역 경계는 창 구조로만 정하며 커서가 창에 들어온 위치와 무관하다.
 /// - 클릭/드래그로 영역 선택 → 조정 단계로 진입(점선 테두리 + 핸들 8개)
 /// - 조정 단계: 핸들 드래그로 크기 조절(루페 표시), 내부 드래그로 이동,
-///   바깥 드래그로 새 선택, ⏎(Return)/더블클릭으로 캡처 확정
+///   방향키로 1px 이동(⇧ 10px, ⌥ 크기 조절), 바깥 드래그로 새 선택, ⏎(Return)/더블클릭으로 캡처 확정
 final class OverlayView: NSView {
 
     /// 창 하나의 헤더/본문 경계. 창 구조 측정이 끝나면 `isPrecise`가 true가 된다.
@@ -64,8 +64,29 @@ final class OverlayView: NSView {
     /// ⏎/더블클릭 확정 허용 여부. 선택 HUD가 결정을 맡는 모드에선 꺼서 이중 확정을 막는다.
     var confirmEnabled = true
     /// 조정 단계 안내 문구. 확정 방식(⏎ vs 선택 HUD)이 모드마다 달라 컨트롤러가 채운다.
-    var adjustingHint = loc("Drag to adjust · ⏎ capture · Esc cancel", "드래그 조절 · ⏎ 캡처 · Esc 취소")
-    private let idleHint = loc("Drag to select · click to capture a window · Esc cancel", "드래그 영역 선택 · 클릭 창 캡처 · Esc 취소")
+    var adjustingHint: [HintItem] = HintItem.adjusting(actions: [HintItem("⏎", loc("capture", "캡처"))])
+    private let idleHint: [HintItem] = [
+        HintItem(loc("Drag", "드래그"), loc("select an area", "영역 선택")),
+        HintItem(loc("Click", "클릭"), loc("capture a window", "창 캡처")),
+        HintItem("C", loc("copy color", "색상 복사")),
+        HintItem("Esc", loc("cancel", "취소"))
+    ]
+
+    /// 화면 안내 한 토막: 키캡(또는 동작) + 설명.
+    struct HintItem {
+        let key: String
+        let label: String
+
+        init(_ key: String, _ label: String) {
+            self.key = key
+            self.label = label
+        }
+
+        static func adjusting(actions: [HintItem]) -> [HintItem] {
+            [HintItem("← ↑ ↓ →", loc("move 1px", "1px 이동")), HintItem("⌥", loc("resize", "크기 조절"))]
+                + actions + [HintItem("Esc", loc("cancel", "취소"))]
+        }
+    }
 
     // MARK: 상태 기계
     /// 크기 조절 핸들 8개. 배열 순서가 히트 테스트 우선순위라 코너가 변 중앙보다 먼저다.
@@ -139,6 +160,23 @@ final class OverlayView: NSView {
     private let hintFade: TimeInterval = 0.5
     private var appIconCache: [pid_t: NSImage] = [:]
 
+    // 창 하이라이트가 창 사이를 부드럽게 옮겨 가는 표시 전용 상태.
+    // 클릭으로 잡히는 영역은 언제나 `hoveredWindowRect`이고, 이 값은 그리기에만 쓴다.
+    private var shownHighlight: CGRect?
+    private var highlightOrigin: CGRect = .zero
+    private var highlightTarget: CGRect?
+    private var highlightStart: CFTimeInterval?
+    // 조정 단계에 들어갈 때 핸들이 톡 튀어나오는 표시 상태.
+    private var handlesStart: CFTimeInterval?
+    private var hoveredHandle: Handle?
+    private var animationLink: CADisplayLink?
+    private let handlesDuration: CFTimeInterval = 0.24
+
+    // C 키로 복사한 색상 표시
+    private var hasColorSample = false
+    private var colorCopiedAt: Date?
+    private let colorCopiedHold: TimeInterval = 1.2
+
     // 반복 드로잉 시 폰트·속성 딕셔너리 재할당을 피하기 위한 캐시.
     private lazy var labelSemibold11: [NSAttributedString.Key: Any] = overlayLabelAttributes(weight: .semibold, size: 11)
     private lazy var labelCoord11: [NSAttributedString.Key: Any] = {
@@ -146,6 +184,7 @@ final class OverlayView: NSView {
         attrs[.foregroundColor] = NSColor.white.withAlphaComponent(0.7)
         return attrs
     }()
+    private lazy var hintKeyFont = NSFont.systemFont(ofSize: 11, weight: .semibold)
     private lazy var hintFont12 = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)
 
     /// 세션 종료 시 스냅샷·클로저·캐시 참조를 끊어 윈도우와 비트맵이 즉시 해제되게 한다.
@@ -161,6 +200,7 @@ final class OverlayView: NSView {
         provider = nil
         hitTester = nil
         clearHoveredWindow()
+        stopAnimations()             // 디스플레이 링크는 뷰를 강하게 잡는다 — 반드시 끊는다
         windowSelection = nil
         previousWindowSelection = nil
         hoverCaches.removeAll()
@@ -309,7 +349,10 @@ final class OverlayView: NSView {
         switch phase {
         case .selecting:
             if let start = dragStart {
-                if hypot(point.x - start.x, point.y - start.y) >= dragThreshold { didDrag = true }
+                if !didDrag, hypot(point.x - start.x, point.y - start.y) >= dragThreshold {
+                    didDrag = true
+                    needsDisplay = true          // 누르는 동안 남겨 둔 창 하이라이트를 걷어낸다
+                }
                 selection = makeRect(start, point, square: square)
                 if didDrag { windowSelection = nil }
             }
@@ -408,6 +451,7 @@ final class OverlayView: NSView {
         selection = clipped
         self.windowSelection = windowSelection
         phase = .adjusting
+        popHandles()
         hintShownAt = Date()
         onAdjustingStarted?()
         onSelectionChanged?(clipped)
@@ -416,6 +460,7 @@ final class OverlayView: NSView {
     /// 선택 확정 대기 단계로 진입. 커서 복구/워치독 해제는 컨트롤러 콜백이 맡는다.
     private func enterAdjusting() {
         phase = .adjusting
+        popHandles()
         hintShownAt = Date()
         onAdjustingStarted?()
         window?.makeFirstResponder(self)   // ⏎ 키를 받기 위해
@@ -460,6 +505,48 @@ final class OverlayView: NSView {
         onFinish?(sel)
     }
 
+    /// 컨트롤러의 키 모니터가 넘긴다. 방향키는 선택을 다듬고, C는 조준한 픽셀의 색을 복사한다.
+    func handleKey(_ event: NSEvent) -> Bool {
+        guard event.modifierFlags.intersection([.command, .control]).isEmpty else { return false }
+        if let direction = SelectionNudge.Direction(keyCode: event.keyCode) {
+            return nudgeSelection(direction, resizing: event.modifierFlags.contains(.option),
+                                  large: event.modifierFlags.contains(.shift))
+        }
+        if event.shortcutLetter == "c", !event.modifierFlags.contains(.option), !event.isARepeat { return copyColorAtCursor() }
+        return false
+    }
+
+    private func nudgeSelection(_ direction: SelectionNudge.Direction, resizing: Bool, large: Bool) -> Bool {
+        guard case .adjusting = phase, let old = selection else { return false }
+        let next = SelectionNudge.apply(old, direction, resizing: resizing, large: large, scale: scale, in: bounds)
+        guard next != old else { return true }
+        userAdjustedSelection = true
+        selection = next
+        for rect in SelectionDamage.rectangles(from: old, to: next) { setNeedsDisplay(rect.insetBy(dx: -2, dy: -2)) }
+        invalidateBorder(old)
+        invalidateBorder(next)
+        setNeedsDisplay(dimensionLabelFrame(for: old).insetBy(dx: -2, dy: -2))
+        setNeedsDisplay(dimensionLabelFrame(for: next).insetBy(dx: -2, dy: -2))
+        onSelectionChanged?(next)
+        return true
+    }
+
+    /// 확대경이 읽고 있는 가운데 픽셀의 HEX를 클립보드에 복사한다. 캡처 모드는 그대로 유지된다.
+    private func copyColorAtCursor() -> Bool {
+        guard case .idle = phase, cursorInside, !suppressed, hasColorSample else { return false }
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(hexText(lastColor), forType: .string)
+        setNeedsDisplay(loupeDamageFrame(at: cursor))
+        colorCopiedAt = Date()
+        setNeedsDisplay(loupeDamageFrame(at: cursor))
+        return true
+    }
+
+    private func hexText(_ color: (r: UInt8, g: UInt8, b: UInt8)) -> String {
+        String(format: "#%02X%02X%02X", color.r, color.g, color.b)
+    }
+
     /// 다른 디스플레이에서 선택이 시작되면 이 뷰의 선택/표시를 비활성화한다.
     func deactivateSelection() {
         suppressed = true
@@ -476,7 +563,12 @@ final class OverlayView: NSView {
 
     private func updateAdjustCursor(at point: CGPoint) {
         guard case .adjusting = phase else { return }
-        if let handle = handle(at: point) {
+        let hovered = handle(at: point)
+        if hovered != hoveredHandle {
+            hoveredHandle = hovered
+            if let selection { invalidateBorder(selection) }
+        }
+        if let handle = hovered {
             handle.cursor.set()
         } else if let sel = selection, sel.contains(point) {
             NSCursor.openHand.set()
@@ -504,6 +596,80 @@ final class OverlayView: NSView {
         } else {
             clearHoveredWindow()
         }
+        moveHighlight(to: hoveredWindowRect)
+    }
+
+    // MARK: 표시 애니메이션
+
+    /// 하이라이트를 새 구역으로 옮긴다. 이동 중에 목표가 또 바뀌면 지금 보이는 자리에서 이어 간다.
+    private func moveHighlight(to target: CGRect?) {
+        guard target != highlightTarget else { return }
+        highlightTarget = target
+        guard let target, !Motion.isReduced else {
+            shownHighlight = target
+            highlightStart = nil
+            return
+        }
+        highlightOrigin = shownHighlight ?? target.insetBy(dx: min(14, target.width * 0.06), dy: min(14, target.height * 0.06))
+        shownHighlight = highlightOrigin
+        highlightStart = CACurrentMediaTime()
+        startAnimationLink()
+    }
+
+    private func popHandles() {
+        guard !Motion.isReduced else { return }
+        handlesStart = CACurrentMediaTime()
+        startAnimationLink()
+    }
+
+    private func startAnimationLink() {
+        guard animationLink == nil, window != nil else { return }
+        let link = displayLink(target: self, selector: #selector(stepAnimations))
+        link.add(to: .main, forMode: .common)
+        animationLink = link
+    }
+
+    private func stopAnimations() {
+        animationLink?.invalidate()
+        animationLink = nil
+        highlightStart = nil
+        handlesStart = nil
+        shownHighlight = nil
+        highlightTarget = nil
+    }
+
+    /// 화면 주사율에 맞춰 불린다. 바뀐 띠만 다시 그려 5K 화면에서도 가볍게 유지한다.
+    @objc private func stepAnimations() {
+        let now = CACurrentMediaTime()
+        if let start = highlightStart, let target = highlightTarget, let old = shownHighlight {
+            let progress = CGFloat((now - start) / Motion.morph)
+            let next = progress >= 1 ? target
+                : pixelAligned(Motion.interpolate(highlightOrigin, target, Motion.easeOut(progress)))
+            shownHighlight = next
+            for rect in SelectionDamage.rectangles(from: old, to: next) { setNeedsDisplay(rect.insetBy(dx: -2, dy: -2)) }
+            invalidateBorder(old)
+            invalidateBorder(next)
+            if progress >= 1 { highlightStart = nil }
+        }
+        if let start = handlesStart {
+            if let selection { invalidateBorder(selection) }
+            if now - start >= handlesDuration { handlesStart = nil }
+        }
+        if highlightStart == nil, handlesStart == nil {
+            animationLink?.invalidate()
+            animationLink = nil
+        }
+    }
+
+    private func pixelAligned(_ rect: CGRect) -> CGRect {
+        func snap(_ value: CGFloat) -> CGFloat { (value * scale).rounded() / scale }
+        let x = snap(rect.minX), y = snap(rect.minY)
+        return CGRect(x: x, y: y, width: snap(rect.maxX) - x, height: snap(rect.maxY) - y)
+    }
+
+    private var handleRadiusNow: CGFloat {
+        guard let handlesStart else { return handleRadius }
+        return handleRadius * Motion.easeOutBack(CGFloat((CACurrentMediaTime() - handlesStart) / handlesDuration))
     }
 
     private func windowSelection(for window: SCWindow, rect: CGRect) -> WindowSelection? {
@@ -658,6 +824,11 @@ final class OverlayView: NSView {
     /// 타이머(30fps)가 호출 — 루페 픽셀 갱신 + 조정 단계 점선 행진 애니메이션.
     func tick() {
         refreshLoupe()
+        if let copiedAt = colorCopiedAt, Date().timeIntervalSince(copiedAt) >= colorCopiedHold {
+            setNeedsDisplay(loupeDamageFrame(at: cursor))
+            colorCopiedAt = nil
+            setNeedsDisplay(loupeDamageFrame(at: cursor))
+        }
         let elapsed = Date().timeIntervalSince(hintShownAt)
         if hintRect != .zero, elapsed >= hintHold, elapsed <= hintHold + hintFade + 0.1 {
             setNeedsDisplay(hintRect.insetBy(dx: -2, dy: -2))
@@ -765,11 +936,14 @@ final class OverlayView: NSView {
                 let border = NSBezierPath(rect: sel)
                 border.lineWidth = 1
                 border.stroke()
+                drawViewfinderCorners(sel)
             }
             drawDimensionLabel(for: sel)
-        } else if case .idle = phase, !suppressed, let windowRect = hoveredWindowRect {
-            drawDimmedOverlay(excluding: windowRect)
-            drawWindowSelectionGuide(selectedRect: windowRect, fullRect: hoveredFullWindowRect, ctx)
+        } else if showsWindowHighlight, !suppressed, let windowRect = hoveredWindowRect {
+            let shown = shownHighlight ?? windowRect
+            drawDimmedOverlay(excluding: shown)
+            drawWindowSelectionGuide(selectedRect: shown, isFullWindow: windowRect == hoveredFullWindowRect,
+                                     fullRect: hoveredFullWindowRect, ctx)
             drawZoneLabel(for: windowRect, isFullWindow: windowRect == hoveredFullWindowRect)
         } else {
             drawDimmedOverlay(excluding: nil)
@@ -788,6 +962,36 @@ final class OverlayView: NSView {
         case .adjusting, .moving:
             loupeDirtyFrame = .zero
         }
+    }
+
+    /// 호버 중이거나, 창을 누르고 아직 끌지 않은 동안. 누르는 순간 하이라이트가 깜빡 꺼지지 않게 한다.
+    private var showsWindowHighlight: Bool {
+        switch phase {
+        case .idle: return true
+        case .selecting: return !didDrag && previousSelection == nil
+        case .adjusting, .resizing, .moving: return false
+        }
+    }
+
+    /// 앱 아이콘과 같은 뷰파인더 꺾쇠. "이만큼 잡힌다"를 네 모서리로 못 박는다.
+    private func drawViewfinderCorners(_ rect: CGRect) {
+        let length = min(22, rect.width / 3, rect.height / 3)
+        guard length >= 5 else { return }
+        let box = rect.insetBy(dx: 1.5, dy: 1.5)
+        let path = NSBezierPath()
+        for (corner, dx, dy) in [(CGPoint(x: box.minX, y: box.minY), CGFloat(1), CGFloat(1)),
+                                 (CGPoint(x: box.maxX, y: box.minY), -1, 1),
+                                 (CGPoint(x: box.minX, y: box.maxY), 1, -1),
+                                 (CGPoint(x: box.maxX, y: box.maxY), -1, -1)] {
+            path.move(to: CGPoint(x: corner.x + dx * length, y: corner.y))
+            path.line(to: corner)
+            path.line(to: CGPoint(x: corner.x, y: corner.y + dy * length))
+        }
+        path.lineWidth = 3
+        path.lineCapStyle = .round
+        path.lineJoinStyle = .round
+        Brand.red.setStroke()
+        path.stroke()
     }
 
     private func rectsBeingDrawn(fallback dirtyRect: CGRect) -> [CGRect] {
@@ -830,9 +1034,11 @@ final class OverlayView: NSView {
         NSColor.white.setStroke()
         dashed.stroke()
 
-        for (_, center) in handleCenters(sel) {
-            let rect = CGRect(x: center.x - handleRadius, y: center.y - handleRadius,
-                              width: handleRadius * 2, height: handleRadius * 2)
+        let baseRadius = handleRadiusNow
+        for (handle, center) in handleCenters(sel) {
+            let radius = handle == hoveredHandle ? baseRadius + 1.5 : baseRadius
+            guard radius > 0.5 else { continue }
+            let rect = CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)
             let knob = NSBezierPath(ovalIn: rect)
             NSColor.white.setFill()
             knob.fill()
@@ -852,11 +1058,12 @@ final class OverlayView: NSView {
         let border = NSBezierPath(rect: clipped.insetBy(dx: 0.75, dy: 0.75))
         border.lineWidth = 1.5
         border.stroke()
+        drawViewfinderCorners(clipped)
     }
 
-    private func drawWindowSelectionGuide(selectedRect: CGRect, fullRect: CGRect?, _ ctx: CGContext) {
-        let clippedSelected = selectedRect.intersection(bounds)
-        if let full = fullRect?.intersection(bounds), !full.isEmpty, full != clippedSelected {
+    /// `selectedRect`는 옮겨 가는 중일 수 있으므로, 어느 구역인지는 좌표 비교가 아니라 인자로 받는다.
+    private func drawWindowSelectionGuide(selectedRect: CGRect, isFullWindow: Bool, fullRect: CGRect?, _ ctx: CGContext) {
+        if let full = fullRect?.intersection(bounds), !full.isEmpty, !isFullWindow {
             Brand.red.withAlphaComponent(0.6).setStroke()
             let fullBorder = NSBezierPath(rect: full.insetBy(dx: 0.75, dy: 0.75))
             fullBorder.lineWidth = 1
@@ -868,7 +1075,7 @@ final class OverlayView: NSView {
         // 헤더 위에 커서가 있을 때(창 전체 선택)도 헤더와 본문이 갈리는 경계선을 점선으로 표시해
         // 어디서부터 본문 스냅으로 바뀌는지 한눈에 보이게 한다.
         if let full = fullRect?.intersection(bounds),
-           full == clippedSelected,
+           isFullWindow,
            let content = hoveredContentRect?.intersection(bounds),
            content.minY > full.minY + 4,
            content.minY < full.maxY - 4 {
@@ -916,6 +1123,11 @@ final class OverlayView: NSView {
         return "\(sample.x), \(sample.y)"
     }
 
+    /// 판독 알약의 뒷부분: 평소엔 좌표, 색상을 복사한 직후엔 복사 확인.
+    private func readoutDetail(at point: CGPoint) -> String {
+        colorCopiedAt == nil ? coordinatesText(at: point) : loc("Copied ✓", "복사됨 ✓")
+    }
+
     /// 판독 알약 높이는 글꼴로만 정해진다. 확대경을 위로 뒤집을지 판단할 때 쓴다.
     private lazy var readoutHeight: CGFloat =
         readoutLayout(hex: "#000000", coordinates: "0, 0", below: .zero).pill.height
@@ -935,11 +1147,11 @@ final class OverlayView: NSView {
     /// 확대경 + 판독 알약 전체. 좌표 자릿수·색에 따라 확대경보다 넓어지는 알약까지 실제 배치로 덮는다.
     private func loupeDamageFrame(at point: CGPoint) -> CGRect {
         let frame = loupeFrame(at: point)
-        let readout = readoutLayout(hex: widestHex, coordinates: coordinatesText(at: point), below: frame)
+        let readout = readoutLayout(hex: widestHex, coordinates: readoutDetail(at: point), below: frame)
         return LoupeLayout.damageFrame(loupe: frame, readout: readout.pill)
     }
 
-    /// 확대경: 앱의 HUD 표면과 같은 12pt 모서리·얇은 테두리, 중심 픽셀은 브랜드 레드,
+    /// 확대경: 앱의 HUD 표면과 같은 모서리·얇은 테두리, 중심 픽셀은 브랜드 레드,
     /// 아래에 색상·좌표 판독 알약(치수 라벨·구역 이름표와 같은 스타일).
     private func drawLoupe(_ ctx: CGContext) {
         let frame = loupeFrame(at: cursor)
@@ -971,6 +1183,7 @@ final class OverlayView: NSView {
             ctx.draw(region.image, in: frame)
             ctx.restoreGState()
             lastColor = region.centerColor
+            hasColorSample = true
         }
 
         let side = CGFloat(loupeRadius * 2 + 1)
@@ -1003,8 +1216,7 @@ final class OverlayView: NSView {
         bg.stroke()
 
         // 좌표/HEX 읽기
-        let hex = String(format: "#%02X%02X%02X", lastColor.r, lastColor.g, lastColor.b)
-        drawReadout(readoutLayout(hex: hex, coordinates: coordinatesText(at: cursor), below: frame),
+        drawReadout(readoutLayout(hex: hexText(lastColor), coordinates: readoutDetail(at: cursor), below: frame),
                     swatch: lastColor)
     }
 
@@ -1068,7 +1280,7 @@ final class OverlayView: NSView {
     private func dimensionLabelLayout(for sel: CGRect) -> LabelLayout {
         let widthPx = Int((sel.width * scale).rounded())
         let heightPx = Int((sel.height * scale).rounded())
-        let text = "\(widthPx) x \(heightPx)" as NSString
+        let text = "\(widthPx) × \(heightPx)" as NSString
         let attributes = labelSemibold11
         let textSize = text.size(withAttributes: attributes)
         let padding: CGFloat = 5
@@ -1154,22 +1366,46 @@ final class OverlayView: NSView {
             return
         }
 
-        let text = (selectionLocked ? adjustingHint : idleHint) as NSString
-        let attributes: [NSAttributedString.Key: Any] = [
-            .font: hintFont12,
-            .foregroundColor: NSColor.white.withAlphaComponent(alpha)
+        let items = selectionLocked ? adjustingHint : idleHint
+        let keyAttributes: [NSAttributedString.Key: Any] = [
+            .font: hintKeyFont, .foregroundColor: NSColor.white.withAlphaComponent(alpha)
         ]
-        let textSize = text.size(withAttributes: attributes)
-        let padX: CGFloat = 14, padY: CGFloat = 8
-        let pill = CGRect(x: (bounds.width - textSize.width) / 2 - padX,
-                          y: 52,                               // 메뉴 막대 바로 아래
-                          width: textSize.width + padX * 2,
-                          height: textSize.height + padY * 2)
+        let labelAttributes: [NSAttributedString.Key: Any] = [
+            .font: hintFont12, .foregroundColor: NSColor.white.withAlphaComponent(0.8 * alpha)
+        ]
+        let padX: CGFloat = 14, height: CGFloat = 36, chipHeight: CGFloat = 20, chipPad: CGFloat = 7
+        let labelGap: CGFloat = 6, itemGap: CGFloat = 16
+        let measured = items.map { item -> (item: HintItem, key: CGSize, label: CGSize, chip: CGFloat) in
+            let key = (item.key as NSString).size(withAttributes: keyAttributes)
+            let label = (item.label as NSString).size(withAttributes: labelAttributes)
+            return (item, key, label, max(chipHeight, ceil(key.width) + chipPad * 2))
+        }
+        let width = measured.reduce(padX * 2 + itemGap * CGFloat(max(0, items.count - 1))) {
+            $0 + $1.chip + labelGap + ceil($1.label.width)
+        }
+        let pill = CGRect(x: ((bounds.width - width) / 2).rounded(), y: 52,   // 메뉴 막대 바로 아래
+                          width: width, height: height)
         hintRect = pill
 
-        NSColor(white: 0, alpha: 0.72 * alpha).setFill()
-        NSBezierPath(roundedRect: pill, xRadius: Brand.cornerRadius, yRadius: Brand.cornerRadius).fill()
-        text.draw(at: CGPoint(x: pill.minX + padX, y: pill.minY + padY), withAttributes: attributes)
+        let shape = NSBezierPath(roundedRect: pill, xRadius: height / 2, yRadius: height / 2)
+        NSColor(white: 0.05, alpha: 0.8 * alpha).setFill()
+        shape.fill()
+        NSColor.white.withAlphaComponent(0.14 * alpha).setStroke()
+        shape.lineWidth = 1
+        shape.stroke()
+
+        var x = pill.minX + padX
+        for entry in measured {
+            let chip = CGRect(x: x, y: pill.midY - chipHeight / 2, width: entry.chip, height: chipHeight)
+            NSColor.white.withAlphaComponent(0.16 * alpha).setFill()
+            NSBezierPath(roundedRect: chip, xRadius: 6, yRadius: 6).fill()
+            (entry.item.key as NSString).draw(at: CGPoint(x: chip.midX - entry.key.width / 2, y: chip.midY - entry.key.height / 2),
+                                              withAttributes: keyAttributes)
+            x = chip.maxX + labelGap
+            (entry.item.label as NSString).draw(at: CGPoint(x: x, y: pill.midY - entry.label.height / 2),
+                                                withAttributes: labelAttributes)
+            x += ceil(entry.label.width) + itemGap
+        }
     }
 
     /// 앱의 다른 HUD와 같은 시스템 서체(숫자 고정폭)를 쓴다.
@@ -1180,4 +1416,40 @@ final class OverlayView: NSView {
             .foregroundColor: NSColor.white
         ]
     }
+
+    #if DEBUG
+    /// 개발용: 창 목록 없이 하이라이트 이동·선택·색상 복사 표시를 차례로 보여 준다 (`-DebugStageTo`).
+    func debugScenario(_ shot: (String) async -> Void) async {
+        cursorInside = true
+        cursor = CGPoint(x: bounds.width * 0.3, y: bounds.height * 0.4)
+        hintShownAt = Date()
+        func hover(_ full: CGRect, header: CGFloat, whole: Bool) {
+            let content = CGRect(x: full.minX, y: full.minY + header, width: full.width, height: full.height - header)
+            hoveredFullWindowRect = full
+            hoveredContentRect = content
+            hoveredWindowRect = whole ? full : content
+            moveHighlight(to: hoveredWindowRect)
+            needsDisplay = true
+        }
+        hover(CGRect(x: 200, y: 160, width: 900, height: 700), header: 60, whole: false)
+        try? await Task.sleep(for: .milliseconds(350))
+        await shot("content")
+        hover(CGRect(x: bounds.width - 1100, y: 300, width: 800, height: 600), header: 60, whole: true)
+        try? await Task.sleep(for: .milliseconds(40))
+        await shot("morphing")
+        try? await Task.sleep(for: .milliseconds(300))
+        await shot("window")
+        colorCopiedAt = Date()
+        needsDisplay = true
+        try? await Task.sleep(for: .milliseconds(100))
+        await shot("color")
+        colorCopiedAt = nil
+        selectInitialRegion(CGRect(x: 300, y: 240, width: 900, height: 560), windowSelection: nil)
+        needsDisplay = true
+        try? await Task.sleep(for: .milliseconds(350))
+        for _ in 0..<5 { _ = nudgeSelection(.right, resizing: false, large: true) }
+        try? await Task.sleep(for: .milliseconds(100))
+        await shot("adjusting")
+    }
+    #endif
 }

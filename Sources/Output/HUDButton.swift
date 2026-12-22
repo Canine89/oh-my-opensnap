@@ -14,11 +14,11 @@ final class HUDButton: NSButton {
     }
 
     var role: Role {
-        didSet { needsDisplay = true }
+        didSet { refreshSurface() }
     }
     private var symbolImage: NSImage?
     private var hovering = false {
-        didSet { needsDisplay = true }
+        didSet { if hovering != oldValue { refreshSurface() } }
     }
 
     /// 제목 오른쪽에 붙는 키캡(예: "⏎", "R", "Esc").
@@ -55,7 +55,10 @@ final class HUDButton: NSButton {
         focusRingType = .none
         wantsLayer = true
         layer?.cornerRadius = Brand.innerCornerRadius
-        layer?.masksToBounds = true
+        layer?.cornerCurve = .continuous
+        layer?.borderWidth = 1
+        layer?.backgroundColor = fillColor?.cgColor
+        layer?.borderColor = borderColor?.cgColor
         if let symbol {
             let config = NSImage.SymbolConfiguration(pointSize: iconPointSize, weight: .semibold)
             symbolImage = NSImage(systemSymbolName: symbol, accessibilityDescription: title)?
@@ -80,11 +83,23 @@ final class HUDButton: NSButton {
     }
 
     override var isHighlighted: Bool {
-        didSet { needsDisplay = true }
+        didSet {
+            guard isHighlighted != oldValue else { return }
+            refreshSurface()
+            Motion.setPressed(isHighlighted, on: self)
+        }
     }
 
     override var isEnabled: Bool {
-        didSet { needsDisplay = true }
+        didSet { refreshSurface() }
+    }
+
+    /// 채움과 테두리는 레이어 색으로 두어 호버·누름·역할 변화가 끊기지 않고 이어지게 한다.
+    private func refreshSurface() {
+        needsDisplay = true
+        guard let layer else { return }
+        Motion.animate(layer, "backgroundColor", to: (fillColor ?? .clear).cgColor)
+        Motion.animate(layer, "borderColor", to: (borderColor ?? .clear).cgColor)
     }
 
     /// 채움·글자색을 지정한 그대로 그린다(재질과의 vibrancy 블렌딩 제외).
@@ -117,19 +132,6 @@ final class HUDButton: NSButton {
     // MARK: 그리기
 
     override func draw(_ dirtyRect: NSRect) {
-        let path = NSBezierPath(roundedRect: bounds, xRadius: Brand.innerCornerRadius, yRadius: Brand.innerCornerRadius)
-
-        if let fill = fillColor {
-            fill.setFill()
-            path.fill()
-        }
-        if let border = borderColor {
-            border.setStroke()
-            let inset = bounds.insetBy(dx: 0.5, dy: 0.5)
-            NSBezierPath(roundedRect: inset, xRadius: Brand.innerCornerRadius - 0.5, yRadius: Brand.innerCornerRadius - 0.5)
-                .stroke()
-        }
-
         // 내용은 가운데 정렬: [아이콘] [제목] [키캡]
         let contentWidth = intrinsicContentSize.width - horizontalPadding * 2
         var x = (bounds.width - contentWidth) / 2

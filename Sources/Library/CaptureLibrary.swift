@@ -37,7 +37,7 @@ final class CaptureLibrary: @unchecked Sendable {
 
     private init() {
         thumbnailCache.countLimit = 200
-        thumbnailCache.totalCostLimit = 32 * 1024 * 1024
+        thumbnailCache.totalCostLimit = 48 * 1024 * 1024
         let source = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
         source.setEventHandler { [weak self] in
             self?.thumbnailCache.removeAllObjects()
@@ -335,7 +335,7 @@ final class CaptureLibrary: @unchecked Sendable {
 
     /// 효율적인 썸네일 (CGImageSource 다운샘플 + 캐시). 디스크 읽기는 백그라운드,
     /// 캐시 갱신/콜백은 메인에서.
-    func thumbnail(for url: URL, maxPixel: CGFloat = 240, completion: @escaping (NSImage?) -> Void) {
+    func thumbnail(for url: URL, maxPixel: CGFloat = 400, completion: @escaping (NSImage?) -> Void) {
         if let cached = thumbnailCache.object(forKey: url as NSURL) { completion(cached); return }
         if ["mp4", "mov", "m4v"].contains(url.pathExtension.lowercased()) {
             Task {

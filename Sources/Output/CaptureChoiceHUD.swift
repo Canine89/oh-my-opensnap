@@ -1,8 +1,9 @@
 import AppKit
 
-/// 선택 영역 아래 붙는 결정 툴바. 두 행으로 구성한다.
+/// 선택 영역 아래 붙는 결정 툴바. 세 행으로 구성한다.
 /// - 위 행: 무엇을 잡았는지(앱 아이콘·이름·구역, 또는 "선택 영역")와 픽셀 크기·배율.
-/// - 아래 행: 이미지 캡처(⏎) · 영상 촬영(R) · 취소(Esc). 우클릭도 취소.
+/// - 아래 행: 이미지 캡처(⏎) · 스크롤(S) · 영상 촬영(R) · 취소(Esc). 우클릭도 취소.
+/// - 보조 행: 영상 촬영 시 빨간펜 자유모드 스위치(P).
 /// 선택을 조정하면 위치와 크기 표시가 따라 바뀐다.
 @MainActor
 final class CaptureChoiceHUD {
@@ -62,7 +63,7 @@ final class CaptureChoiceHUD {
     private let targetLabel = NSTextField(labelWithString: "")
     private let sizeLabel = NSTextField(labelWithString: "")
     private let scaleChip = ChipLabel()
-    private let redPenToggle = NSButton(checkboxWithTitle: "", target: nil, action: nil)
+    private var redPenSwitch: HUDSwitch?
 
     init(anchor: CGRect,
          context: Context,
@@ -135,20 +136,10 @@ final class CaptureChoiceHUD {
 
     func show() {
         NSApp.activate(ignoringOtherApps: true)
-        let target = panel.frame
-        panel.setFrame(target.offsetBy(dx: 0, dy: -6), display: false)
-        panel.alphaValue = 0
         panel.orderFrontRegardless()
         panel.makeKeyAndOrderFront(nil)
-        repositioning = true
-        NSAnimationContext.runAnimationGroup({ context in
-            context.duration = 0.16
-            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            panel.animator().alphaValue = 1
-            panel.animator().setFrame(target, display: true)
-        }, completionHandler: { [weak self] in
-            MainActor.assumeIsolated { self?.repositioning = false }
-        })
+        Motion.popIn(container)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self] in self?.panel.invalidateShadow() }
     }
 
     func dismiss() {
@@ -185,15 +176,18 @@ final class CaptureChoiceHUD {
         guard !decided else {
             // 결정 후 실행 직전(페이드 대기)에 누른 Esc/⏎/S/R은 삼킨다. 흘려보내면 컨트롤러의
             // Esc 처리가 세션을 정리한 뒤에 예약된 캡처/녹화가 실행된다.
-            let key = event.charactersIgnoringModifiers?.lowercased()
-            return [53, 36, 76].contains(event.keyCode) || key == "r" || key == "s"
+            let key = event.shortcutLetter
+            return [53, 36, 76].contains(event.keyCode) || key == "r" || key == "s" || key == "p"
         }
         switch event.keyCode {
         case 53: cancel(); return true                    // Esc
         case 36, 76: captureImage(); return true          // Return / 키패드 Enter
         default: break
         }
-        switch event.charactersIgnoringModifiers?.lowercased() {
+        switch event.shortcutLetter {
+        case "p":
+            if !event.isARepeat { redPenSwitch?.toggle() }
+            return true
         case "s":
             captureScroll()
             return true
@@ -270,38 +264,16 @@ final class CaptureChoiceHUD {
         actions.setCustomSpacing(6, after: videoButton)
         actions.translatesAutoresizingMaskIntoConstraints = false
 
-        // 하단 보조 행 — 영상 촬영 시작 시 바로 빨간펜 자유모드 체크 토글
-        let penIconConfig = NSImage.SymbolConfiguration(pointSize: 11.5, weight: .semibold)
-            .applying(NSImage.SymbolConfiguration(paletteColors: [Brand.red]))
-        let penIconImg = NSImage(systemSymbolName: "pencil.tip", accessibilityDescription: nil)?
-            .withSymbolConfiguration(penIconConfig)
-        penIconImg?.isTemplate = false
-        let penIcon = NSImageView(image: penIconImg ?? NSImage())
-        penIcon.setContentHuggingPriority(.required, for: .horizontal)
-
-        redPenToggle.title = loc("Start video recording with Red Pen freehand mode", "영상 촬영 시 바로 빨간펜 자유모드 켜기")
-        redPenToggle.font = .systemFont(ofSize: 11.5, weight: .medium)
-        redPenToggle.controlSize = .small
-        redPenToggle.contentTintColor = .white
-        redPenToggle.state = Settings.shared.instantRedPenMode ? .on : .off
-        redPenToggle.target = self
-        redPenToggle.action = #selector(toggleVideoRedPenMode(_:))
-        redPenToggle.toolTip = loc("When checked, starting video recording immediately lets you draw on screen with the red freehand pen",
-                                   "체크하면 영상 촬영을 시작하자마자 마우스로 화면 위에 바로 빨간펜으로 표시할 수 있습니다")
-        let toggleAttr = NSAttributedString(
-            string: redPenToggle.title,
-            attributes: [
-                .font: NSFont.systemFont(ofSize: 11.5, weight: .medium),
-                .foregroundColor: NSColor.white.withAlphaComponent(0.84)
-            ]
-        )
-        redPenToggle.attributedTitle = toggleAttr
-
-        let redPenRow = NSStackView(views: [redPenToggle, penIcon])
-        redPenRow.orientation = .horizontal
-        redPenRow.alignment = .centerY
-        redPenRow.spacing = 5
+        // 하단 보조 행 — 영상 촬영 시작 시 바로 빨간펜 자유모드 스위치
+        let redPenRow = HUDSwitch(title: loc("Start video with the red pen on", "영상 촬영 시 바로 빨간펜 자유모드 켜기"),
+                                  symbol: "pencil.tip", keyHint: "P",
+                                  isOn: Settings.shared.instantRedPenMode) { isOn in
+            Settings.shared.instantRedPenMode = isOn
+        }
+        redPenRow.toolTip = loc("When on, starting video recording immediately lets you draw on screen with the red freehand pen (P)",
+                                "켜 두면 영상 촬영을 시작하자마자 마우스로 화면 위에 바로 빨간펜으로 표시할 수 있습니다 (P)")
         redPenRow.translatesAutoresizingMaskIntoConstraints = false
+        redPenSwitch = redPenRow
 
         container.addSubview(info)
         container.addSubview(divider)
@@ -327,9 +299,9 @@ final class CaptureChoiceHUD {
             actions.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: padX),
             actions.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -padX),
 
-            redPenRow.topAnchor.constraint(equalTo: actions.bottomAnchor, constant: 8),
+            redPenRow.topAnchor.constraint(equalTo: actions.bottomAnchor, constant: 10),
             redPenRow.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: padX + 2),
-            redPenRow.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -10),
+            redPenRow.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -11),
             container.widthAnchor.constraint(greaterThanOrEqualToConstant: Self.minimumWidth)
         ])
 
@@ -367,10 +339,6 @@ final class CaptureChoiceHUD {
     }
 
     // MARK: 동작
-
-    @objc private func toggleVideoRedPenMode(_ sender: NSButton) {
-        Settings.shared.instantRedPenMode = (sender.state == .on)
-    }
 
     @objc private func captureImage() {
         guard !decided else { return }

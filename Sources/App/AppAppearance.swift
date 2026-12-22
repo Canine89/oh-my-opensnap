@@ -1,7 +1,7 @@
 import AppKit
 
 /// 기능과 분리된 앱 공통 시각 언어.
-/// 단일 강조색, 12pt 표면, 시스템 재질을 사용해 창과 HUD의 결을 맞춘다.
+/// 단일 강조색, 같은 모서리, 시스템 재질을 사용해 창과 HUD의 결을 맞춘다.
 enum AppAppearance {
     static func configure(_ window: NSWindow) {
         window.titleVisibility = .hidden

@@ -711,7 +711,7 @@ final class EditorImageView: NSView {
             return super.performKeyEquivalent(with: event)
         }
         let scroll = enclosingScrollView as? ZoomableScrollView
-        let key = event.charactersIgnoringModifiers?.lowercased()
+        let key = event.shortcutLetter
         // 인라인 텍스트 입력 중에는 편집 단축키를 텍스트 시스템(필드 편집기)에 맡긴다.
         if activeTextField != nil, let key, Self.textEditingKeys.contains(key) {
             return super.performKeyEquivalent(with: event)
@@ -1355,8 +1355,9 @@ final class EditorImageView: NSView {
 
     // MARK: 그리기
     override func draw(_ dirtyRect: NSRect) {
+        // dirtyRect는 뷰 밖(미리보기 여백)까지 넘어올 수 있다. 체커보드는 이미지의 투명한 부분을 뜻하므로 이미지 안에만 깐다.
         Self.transparencyPattern.setFill()
-        dirtyRect.fill()
+        dirtyRect.intersection(bounds).fill()
         backingImage?.draw(in: bounds)
         drawImageLayers(skipping: pendingTextAnnotation?.editingIndex)
         drawAnnotationLayers(skipping: pendingTextAnnotation?.editingIndex)
@@ -1982,9 +1983,9 @@ final class EditorImageView: NSView {
     /// 알파가 있는 구간을 편집 화면에서 알아볼 수 있게 하는 체크무늬. 결과 PNG에는 포함되지 않는다.
     private static let transparencyPattern: NSColor = {
         let tile = NSImage(size: NSSize(width: 16, height: 16), flipped: false) { rect in
-            NSColor(white: 0.88, alpha: 1).setFill()
+            NSColor(white: 0.97, alpha: 1).setFill()
             rect.fill()
-            NSColor(white: 0.78, alpha: 1).setFill()
+            NSColor(white: 0.89, alpha: 1).setFill()
             CGRect(x: 0, y: 0, width: 8, height: 8).fill()
             CGRect(x: 8, y: 8, width: 8, height: 8).fill()
             return true

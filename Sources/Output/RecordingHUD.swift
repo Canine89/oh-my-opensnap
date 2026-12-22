@@ -4,6 +4,8 @@ import AppKit
 final class RecordingHUD {
     private let panel: RecordingPanel
     private let container: HUDSurfaceView
+    private let dot = NSView()
+    private let halo = CALayer()
     private let timeLabel = NSTextField(labelWithString: "00:00")
     private let statusLabel = NSTextField(labelWithString: loc("Recording", "촬영 중"))
     private let redPenButton: HUDButton
@@ -74,6 +76,8 @@ final class RecordingHUD {
         pausedDuration = 0
         updateTime()
         panel.orderFrontRegardless()
+        Motion.popIn(container)
+        setPulsing(true)
         timer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.updateTime()
@@ -94,8 +98,30 @@ final class RecordingHUD {
             statusLabel.stringValue = loc("Recording", "촬영 중")
             pauseButton.title = loc("Pause", "일시정지")
         }
+        setPulsing(!paused)
         updateTime()
         resizeToFitKeepingCenter()
+    }
+
+    /// 녹화 중에는 빨간 점에서 물결이 퍼지고, 일시정지하면 점이 회색으로 멈춘다.
+    private func setPulsing(_ pulsing: Bool) {
+        if let layer = dot.layer {
+            Motion.animate(layer, "backgroundColor", to: (pulsing ? Brand.red : NSColor.white.withAlphaComponent(0.45)).cgColor)
+        }
+        halo.removeAnimation(forKey: "pulse")
+        guard pulsing, !Motion.isReduced else { return }
+        let grow = CABasicAnimation(keyPath: "transform.scale")
+        grow.fromValue = 1
+        grow.toValue = 2.3
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = 0.55
+        fade.toValue = 0
+        let pulse = CAAnimationGroup()
+        pulse.animations = [grow, fade]
+        pulse.duration = 1.4
+        pulse.repeatCount = .infinity
+        pulse.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        halo.add(pulse, forKey: "pulse")
     }
 
     func setRedPenEnabled(_ enabled: Bool) {
@@ -122,11 +148,15 @@ final class RecordingHUD {
     private func buildContent() {
         container.movesWindowOnDrag = true
 
-        let dot = NSView()
         dot.translatesAutoresizingMaskIntoConstraints = false
         dot.wantsLayer = true
         dot.layer?.backgroundColor = Brand.red.cgColor
         dot.layer?.cornerRadius = 5
+        halo.backgroundColor = Brand.red.cgColor
+        halo.cornerRadius = 5
+        halo.frame = CGRect(x: 0, y: 0, width: 10, height: 10)
+        halo.opacity = 0
+        dot.layer?.addSublayer(halo)
 
         statusLabel.font = .systemFont(ofSize: 13, weight: .semibold)
         statusLabel.textColor = .white

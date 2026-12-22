@@ -129,8 +129,9 @@ final class OverlayController {
             view.hitTester = tester
             view.confirmEnabled = mode != .askAfterSelection
             view.adjustingHint = mode == .askAfterSelection
-                ? loc("Drag to adjust · ⏎ image · S scroll · R video · Esc cancel", "드래그 조절 · ⏎ 이미지 · S 스크롤 · R 영상 · Esc 취소")
-                : loc("Drag to adjust · ⏎ capture · Esc cancel", "드래그 조절 · ⏎ 캡처 · Esc 취소")
+                ? OverlayView.HintItem.adjusting(actions: [.init("⏎", loc("image", "이미지")), .init("S", loc("scroll", "스크롤")),
+                                                           .init("R", loc("video", "영상"))])
+                : OverlayView.HintItem.adjusting(actions: [.init("⏎", loc("capture", "캡처"))])
             view.onFinish = { [weak self, weak window] rect in
                 switch mode {
                 case .stillImage:
@@ -334,6 +335,9 @@ final class OverlayController {
             // HUD가 key를 잃은 뒤에도 키보드만으로 확정할 수 있게.
             if let hud = self?.choiceHUD, hud.handleKey(event) { return nil }
             if event.keyCode == 53 { self?.cancelByUser(); return nil }   // Esc
+            // 방향키(선택 다듬기)·C(색상 복사)는 HUD가 key여도 오버레이가 받는다.
+            if self?.choiceHUD?.isDecided != true,
+               self?.windows.contains(where: { $0.captureView.handleKey(event) }) == true { return nil }
             if event.keyCode == 36 || event.keyCode == 76,          // Return / 키패드 Enter
                self?.windows.contains(where: { $0.captureView.confirmIfAdjusting() }) == true {
                 // first-responder 라우팅과 무관하게 ⏎ 확정이 항상 동작하게 한다
@@ -562,7 +566,8 @@ final class OverlayController {
         // 정지 화면이 있으면 진입 순간의 픽셀을 그대로 잘라 쓴다 — 화면에서 조준한 프레임이 저장된다.
         if let snapshot, let crop = snapshot.crop(viewRect: viewRect) {
             defer { LibraryWindowController.shared.restoreAfterCapture() }
-            CaptureOutput.deliver(cgImage: crop, scale: snapshot.scale)
+            CaptureOutput.deliver(cgImage: crop, scale: snapshot.scale,
+                                  sourceRect: ScreenGeometry.screenRect(viewRect, displayID: display.displayID))
             return
         }
 
@@ -574,7 +579,8 @@ final class OverlayController {
                                                                  excluding: excluded)
                 await MainActor.run {
                     defer { LibraryWindowController.shared.restoreAfterCapture() }
-                    CaptureOutput.deliver(cgImage: image, scale: scale)
+                    CaptureOutput.deliver(cgImage: image, scale: scale,
+                                          sourceRect: ScreenGeometry.screenRect(viewRect, displayID: display.displayID))
                 }
             } catch {
                 NSLog("Still capture failed: \(error)")
@@ -633,7 +639,8 @@ final class OverlayController {
         // 정지 화면이 있으면 오버레이에서 하이라이트로 보여 준 픽셀을 그대로 잘라낸다.
         if let snapshot, let crop = snapshot.crop(viewRect: selection.rect) {
             defer { LibraryWindowController.shared.restoreAfterCapture() }
-            CaptureOutput.deliver(cgImage: crop, scale: snapshot.scale)
+            CaptureOutput.deliver(cgImage: crop, scale: snapshot.scale,
+                                  sourceRect: ScreenGeometry.screenRect(selection.rect, displayID: selection.displayID))
             return
         }
 
@@ -649,7 +656,8 @@ final class OverlayController {
                                                             imageSize: CGSize(width: result.image.width,
                                                                               height: result.image.height)),
                           let crop = result.image.cropping(to: pxRect) else { return }
-                    CaptureOutput.deliver(cgImage: crop, scale: result.scale)
+                    CaptureOutput.deliver(cgImage: crop, scale: result.scale,
+                                          sourceRect: ScreenGeometry.screenRect(selection.rect, displayID: selection.displayID))
                 }
             } catch {
                 NSLog("Window selection capture failed: \(error)")

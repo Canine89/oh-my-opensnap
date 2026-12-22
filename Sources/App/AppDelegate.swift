@@ -18,11 +18,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // 개발용: `-SnapshotLibraryTo /path.png` 로 실행하면 라이브러리 창을 그려 PNG로 저장하고 종료한다.
         // (화면 녹화 권한 없이 뷰 계층만 렌더 — 레이아웃·간격·아이콘 검토용)
         if let path = UserDefaults.standard.string(forKey: "SnapshotLibraryTo") {
+            if UserDefaults.standard.bool(forKey: "SnapshotDark") { NSApp.appearance = NSAppearance(named: .darkAqua) }
             LibraryWindowController.shared.showWindow()
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
-                LibraryWindowController.shared.debugSnapshot(to: path) {
-                    NSApp.terminate(nil)
-                }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+                LibraryWindowController.shared.debugSnapshot(to: path) { Self.debugQuit() }
             }
         }
         // 개발용: `-SnapshotChoiceHUDTo /path.png` 로 실행하면 선택 HUD(창 스냅 예시)를 PNG로 저장하고 종료한다.
@@ -42,8 +41,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
                 Task { @MainActor in
                     await hud.debugSnapshot(to: path)
-                    NSApp.terminate(nil)
+                    Self.debugQuit()
                 }
+            }
+        }
+        // 개발용: `-DebugStageTo /dir` 로 실행하면 HUD·오버레이·모션을 차례로 띄워 프레임을 저장하고 종료한다.
+        if let path = UserDefaults.standard.string(forKey: "DebugStageTo") {
+            Task { @MainActor in
+                await DebugStage.run(to: path)
+                Self.debugQuit()
             }
         }
         #endif
@@ -51,6 +57,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     #if DEBUG
     private var debugChoiceHUD: CaptureChoiceHUD?
+
+    /// main 큐 블록 안에서 terminate를 부르면 `.terminateLater`의 중첩 런루프가 같은 큐를 기다리며 멈춘다 → 타이머로 부른다.
+    private static func debugQuit() {
+        NSApp.perform(#selector(NSApplication.terminate(_:)), with: nil, afterDelay: 0)
+    }
     #endif
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {

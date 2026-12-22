@@ -10,9 +10,10 @@ enum Brand {
     static let darkSurface = NSColor(srgbRed: 0.10, green: 0.11, blue: 0.12, alpha: 1)
     static let darkRaisedSurface = NSColor(srgbRed: 0.17, green: 0.18, blue: 0.20, alpha: 1)
 
-    /// 모서리 규칙은 둘뿐이다: 표면(창·HUD·카드)은 12, 그 안의 요소(버튼·알약·셀)는 8.
-    static let cornerRadius: CGFloat = 12
-    static let innerCornerRadius: CGFloat = 8
+    /// 모서리 규칙은 둘뿐이다: 표면(창·HUD·카드)은 18, 그 안의 요소(버튼·알약·셀)는 9.
+    /// 안쪽 여백(약 10pt)만큼 줄어든 동심 모서리라 macOS 26의 둥근 창과 결이 맞는다.
+    static let cornerRadius: CGFloat = 18
+    static let innerCornerRadius: CGFloat = 9
 
     /// 저장 폴더 이름 (Application Support 또는 레거시 바탕화면 하위).
     static let folderName = "oh-my-opensnap"

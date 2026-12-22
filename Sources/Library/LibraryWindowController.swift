@@ -6,7 +6,7 @@ import WebKit
 /// 캡처 라이브러리 편집/뷰어 창.
 /// 레이아웃: 네이티브 통합 툴바 + 접히는 사이드바(날짜별 썸네일) + 큰 미리보기.
 @MainActor
-final class LibraryWindowController: NSObject, NSWindowDelegate, NSCollectionViewDataSource, NSCollectionViewDelegate,
+final class LibraryWindowController: NSObject, NSWindowDelegate, NSCollectionViewDataSource, NSCollectionViewDelegateFlowLayout,
                                      NSToolbarDelegate, NSToolbarItemValidation, NSMenuItemValidation, NSMenuDelegate {
     static let shared = LibraryWindowController()
 
@@ -24,7 +24,10 @@ final class LibraryWindowController: NSObject, NSWindowDelegate, NSCollectionVie
     private let cropDoneButton = NSButton(title: loc("Done", "완료"), target: nil, action: nil)
     private let cropCancelButton = NSButton(title: loc("Cancel", "취소"), target: nil, action: nil)
     private let zoomButton = NSButton(title: "100%", target: nil, action: nil)
-    private let zoomBadge = NSVisualEffectView()
+    private let zoomBadge = NSGlassEffectView()
+    /// 창 제목 대신 캔버스 왼쪽 아래에 항목 정보를 보여 준다(툴바 자리를 도구와 파일 동작에 내준다).
+    private let infoBadge = NSGlassEffectView()
+    private let infoLabel = NSTextField(labelWithString: "")
     private let colorWell = NSColorWell()
     private let widthSlider = NSSlider()
     private let widthLabel = NSTextField(labelWithString: "")
@@ -84,6 +87,8 @@ final class LibraryWindowController: NSObject, NSWindowDelegate, NSCollectionVie
 
     /// 캡처 직후 호출: 창을 (숨겨져 있었다면 다시) 띄우고, 방금 저장된 최신 항목을 선택해 보여준다.
     private var requestedSelection: URL?
+    private weak var toast: NSView?
+    private var lastSidebarWidth: CGFloat = 0
     private var previewGeneration = 0
 
     func showWindow(selecting url: URL) {
@@ -157,7 +162,7 @@ final class LibraryWindowController: NSObject, NSWindowDelegate, NSCollectionVie
                 default: break
                 }
                 if !event.modifierFlags.contains(.shift) {
-                    switch event.charactersIgnoringModifiers?.lowercased() {
+                    switch event.shortcutLetter {
                     case "i": self.videoEditorView.markStart(); return nil
                     case "o": self.videoEditorView.markEnd(); return nil
                     default: break
@@ -173,14 +178,14 @@ final class LibraryWindowController: NSObject, NSWindowDelegate, NSCollectionVie
             // 도구 단축키 (텍스트 입력 중이 아닐 때): V 선택 · C 크롭 · N 번호 · T 텍스트 · B 말풍선 · A 화살표 · R 사각형 · O 원 · M 모자이크
             if significantFlags.isEmpty, !event.modifierFlags.contains(.shift),
                !(window.firstResponder is NSTextView), self.selectedItem?.kind == .image,
-               let key = event.charactersIgnoringModifiers?.lowercased(),
+               let key = event.shortcutLetter,
                let tool = Self.toolShortcuts[key] {
                 self.editorView.tool = tool
                 window.makeFirstResponder(self.editorView)
                 return nil
             }
             guard event.modifierFlags.contains(.command) else { return event }
-            let key = event.charactersIgnoringModifiers?.lowercased()
+            let key = event.shortcutLetter
             // 텍스트 입력 중(필드 편집기가 first responder)에는 되돌리기·복사 등을 텍스트 시스템에 맡긴다.
             if window.firstResponder is NSText, let key, EditorImageView.textEditingKeys.contains(key) { return event }
             switch key {
@@ -203,12 +208,12 @@ final class LibraryWindowController: NSObject, NSWindowDelegate, NSCollectionVie
 
     // MARK: 구성
     private func buildWindow() {
-        let contentRect = NSRect(x: 0, y: 0, width: 960, height: 620)
+        let contentRect = NSRect(x: 0, y: 0, width: 1180, height: 740)
         let window = NSWindow(contentRect: contentRect,
                               styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                               backing: .buffered, defer: false)
         window.title = loc("Library", "라이브러리")
-        window.titleVisibility = .visible
+        window.titleVisibility = .hidden
         window.toolbarStyle = .unified
         window.delegate = self
         window.isReleasedWhenClosed = false
@@ -218,7 +223,13 @@ final class LibraryWindowController: NSObject, NSWindowDelegate, NSCollectionVie
         let preview = buildPreview()
 
         let split = NSSplitViewController()
-        split.splitView.autosaveName = "LibrarySplitV1"
+        #if DEBUG
+        // 스냅샷 검토용 크기가 실제 사용자의 창·사이드바 배치로 저장되지 않게 한다.
+        let savesFrame = UserDefaults.standard.string(forKey: "SnapshotLibraryTo") == nil
+        #else
+        let savesFrame = true
+        #endif
+        if savesFrame { split.splitView.autosaveName = "LibrarySplitV1" }
         let sidebarItem = NSSplitViewItem(sidebarWithViewController: ContainerViewController(view: sidebar))
         sidebarItem.minimumThickness = 200
         sidebarItem.maximumThickness = 400
@@ -241,7 +252,7 @@ final class LibraryWindowController: NSObject, NSWindowDelegate, NSCollectionVie
 
         window.setFrame(contentRect, display: false)
         window.center()
-        window.setFrameAutosaveName("LibraryWindowV3")
+        if savesFrame { window.setFrameAutosaveName("LibraryWindowV3") }
         self.window = window
         NotificationCenter.default.addObserver(self, selector: #selector(refreshEmptyHint),
                                                name: .hotkeyChanged, object: nil)
@@ -280,11 +291,10 @@ final class LibraryWindowController: NSObject, NSWindowDelegate, NSCollectionVie
 
     private func buildSidebar() -> NSView {
         let flow = NSCollectionViewFlowLayout()
-        flow.itemSize = NSSize(width: 116, height: 122)
-        flow.minimumInteritemSpacing = 8
-        flow.minimumLineSpacing = 8
-        flow.sectionInset = NSEdgeInsets(top: 4, left: 10, bottom: 12, right: 10)
-        flow.headerReferenceSize = NSSize(width: 0, height: 26)
+        flow.minimumInteritemSpacing = ThumbnailGrid.spacing
+        flow.minimumLineSpacing = ThumbnailGrid.spacing
+        flow.sectionInset = NSEdgeInsets(top: 4, left: ThumbnailGrid.inset, bottom: 14, right: ThumbnailGrid.inset)
+        flow.headerReferenceSize = NSSize(width: 0, height: 28)
         collectionView.collectionViewLayout = flow
         collectionView.dataSource = self
         collectionView.delegate = self
@@ -306,6 +316,7 @@ final class LibraryWindowController: NSObject, NSWindowDelegate, NSCollectionVie
             self.select(indexPath)     // 우클릭한 항목을 선택 + 미리보기로
             let menu = NSMenu()
             for (title, action) in [(loc("Copy to Clipboard", "클립보드에 복사"), #selector(self.copySelected)),
+                                    (loc("Pin to Screen", "화면에 고정"), #selector(self.pinSelected)),
                                     (loc("Reveal in Finder", "Finder에서 보기"), #selector(self.revealSelected)),
                                     (loc("Save As…", "다른 이름으로 저장…"), #selector(self.saveSelected))] {
                 let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
@@ -319,19 +330,24 @@ final class LibraryWindowController: NSObject, NSWindowDelegate, NSCollectionVie
             return menu
         }
 
-        let scroll = NSScrollView()
+        // 폭 0에서 첫 배치가 일어나면 카드가 컨테이너보다 넓다는 경고가 난다 → 사이드바 최소 폭으로 시작한다.
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 200, height: 400))
+        collectionView.frame = NSRect(x: 0, y: 0, width: 200, height: 400)
         scroll.documentView = collectionView
         scroll.hasVerticalScroller = true
         scroll.drawsBackground = false          // 사이드바 재질이 비치도록
         scroll.automaticallyAdjustsContentInsets = true
+        // 카드가 쓸 수 있는 폭(스크롤바 제외)은 clip view가 정확히 안다.
+        scroll.tile()                            // 스크롤바 자리를 뺀 폭으로 첫 배치를 시작한다
+        scroll.contentView.postsFrameChangedNotifications = true
+        NotificationCenter.default.addObserver(self, selector: #selector(sidebarFrameChanged),
+                                               name: NSView.frameDidChangeNotification, object: scroll.contentView)
         return scroll
     }
 
     private func buildPreview() -> NSView {
-        let previewContainer = NSView()
+        let previewContainer = CanvasView(color: Self.canvasColor)
         self.previewContainer = previewContainer
-        previewContainer.wantsLayer = true
-        previewContainer.layer?.backgroundColor = NSColor.underPageBackgroundColor.cgColor
 
         editorView.onImageChanged = { [weak self] in
             guard let self else { return }
@@ -385,7 +401,7 @@ final class LibraryWindowController: NSObject, NSWindowDelegate, NSCollectionVie
 
         previewScroll.configure()
         previewScroll.documentView = editorView
-        previewScroll.backgroundColor = .underPageBackgroundColor
+        previewScroll.backgroundColor = Self.canvasColor
         previewScroll.translatesAutoresizingMaskIntoConstraints = false
         previewContainer.addSubview(previewScroll)
 
@@ -394,7 +410,10 @@ final class LibraryWindowController: NSObject, NSWindowDelegate, NSCollectionVie
         boundsObserver = NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification,
                                                                 object: previewScroll.contentView,
                                                                 queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.updateZoomLabel() }
+            MainActor.assumeIsolated {
+                self?.updateZoomLabel()
+                self?.previewScroll.updateDocumentShadow()
+            }
         }
 
         videoEditorView.translatesAutoresizingMaskIntoConstraints = false
@@ -423,24 +442,30 @@ final class LibraryWindowController: NSObject, NSWindowDelegate, NSCollectionVie
         cropButtons.translatesAutoresizingMaskIntoConstraints = false
         previewContainer.addSubview(cropButtons)
 
-        // 배율 알약 — 클릭하면 창에 맞춤. 체커보드 위에서도 읽히게 재질 배경 위에 얹는다.
+        // 배율 알약 — [−] 80% [+], 숫자를 누르면 창에 맞춤.
         zoomButton.bezelStyle = .inline
         zoomButton.isBordered = false
-        zoomButton.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
+        zoomButton.font = .monospacedDigitSystemFont(ofSize: 11.5, weight: .semibold)
         zoomButton.contentTintColor = .labelColor
         zoomButton.toolTip = loc("Fit to window (⌘0) · zoom with ⌘+/⌘- or ⌘+scroll", "창에 맞춤 (⌘0) · ⌘+/⌘- 또는 ⌘+스크롤로 확대/축소")
         zoomButton.target = self
         zoomButton.action = #selector(zoomFit)
-        zoomButton.translatesAutoresizingMaskIntoConstraints = false
-        zoomBadge.material = .popover
-        zoomBadge.blendingMode = .withinWindow
-        zoomBadge.state = .active
-        zoomBadge.wantsLayer = true
-        zoomBadge.layer?.cornerRadius = 11
-        zoomBadge.layer?.masksToBounds = true
-        zoomBadge.translatesAutoresizingMaskIntoConstraints = false
-        zoomBadge.addSubview(zoomButton)
+        zoomButton.widthAnchor.constraint(equalToConstant: 46).isActive = true
+        let zoomRow = NSStackView(views: [zoomStepButton(symbol: "minus", tip: loc("Zoom out (⌘-)", "축소 (⌘-)"), action: #selector(zoomOut)),
+                                          zoomButton,
+                                          zoomStepButton(symbol: "plus", tip: loc("Zoom in (⌘+)", "확대 (⌘+)"), action: #selector(zoomIn))])
+        zoomRow.orientation = .horizontal
+        zoomRow.spacing = 0
+        zoomRow.edgeInsets = NSEdgeInsets(top: 0, left: 4, bottom: 0, right: 4)
+        configureBadge(zoomBadge, content: zoomRow)
         previewContainer.addSubview(zoomBadge)
+
+        infoLabel.font = .monospacedDigitSystemFont(ofSize: 11.5, weight: .medium)
+        infoLabel.textColor = .labelColor
+        let infoRow = NSStackView(views: [infoLabel])
+        infoRow.edgeInsets = NSEdgeInsets(top: 0, left: 12, bottom: 0, right: 12)
+        configureBadge(infoBadge, content: infoRow)
+        previewContainer.addSubview(infoBadge)
 
         NSLayoutConstraint.activate([
             previewScroll.topAnchor.constraint(equalTo: previewContainer.topAnchor),
@@ -460,14 +485,47 @@ final class LibraryWindowController: NSObject, NSWindowDelegate, NSCollectionVie
             cropButtons.centerXAnchor.constraint(equalTo: previewContainer.centerXAnchor),
             cropButtons.bottomAnchor.constraint(equalTo: previewContainer.bottomAnchor, constant: -18),
 
-            zoomButton.leadingAnchor.constraint(equalTo: zoomBadge.leadingAnchor, constant: 8),
-            zoomButton.trailingAnchor.constraint(equalTo: zoomBadge.trailingAnchor, constant: -8),
-            zoomButton.topAnchor.constraint(equalTo: zoomBadge.topAnchor, constant: 4),
-            zoomButton.bottomAnchor.constraint(equalTo: zoomBadge.bottomAnchor, constant: -4),
             zoomBadge.trailingAnchor.constraint(equalTo: previewContainer.trailingAnchor, constant: -14),
-            zoomBadge.bottomAnchor.constraint(equalTo: previewContainer.bottomAnchor, constant: -12)
+            zoomBadge.bottomAnchor.constraint(equalTo: previewContainer.bottomAnchor, constant: -14),
+            infoBadge.leadingAnchor.constraint(equalTo: previewContainer.leadingAnchor, constant: 14),
+            infoBadge.bottomAnchor.constraint(equalTo: previewContainer.bottomAnchor, constant: -14)
         ])
         return previewContainer
+    }
+
+    /// 캔버스: 캡처의 흰 바탕과 어두운 바탕이 모두 또렷이 떠 보이는 중간 톤.
+    private static let canvasColor = NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+            ? NSColor(srgbRed: 0.115, green: 0.12, blue: 0.13, alpha: 1)
+            : NSColor(srgbRed: 0.905, green: 0.91, blue: 0.92, alpha: 1)
+    }
+
+    /// 캔버스 위에 떠 있는 정보·배율 알약의 공통 모양.
+    private func configureBadge(_ badge: NSGlassEffectView, content: NSStackView) {
+        content.translatesAutoresizingMaskIntoConstraints = false
+        content.alignment = .centerY
+        content.heightAnchor.constraint(equalToConstant: 30).isActive = true
+        badge.contentView = content
+        badge.cornerRadius = 15
+        badge.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            content.leadingAnchor.constraint(equalTo: badge.leadingAnchor),
+            content.trailingAnchor.constraint(equalTo: badge.trailingAnchor),
+            content.topAnchor.constraint(equalTo: badge.topAnchor),
+            content.bottomAnchor.constraint(equalTo: badge.bottomAnchor)
+        ])
+    }
+
+    private func zoomStepButton(symbol: String, tip: String, action: Selector) -> NSButton {
+        let button = NSButton(image: NSImage(systemSymbolName: symbol, accessibilityDescription: tip)?
+            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 11, weight: .semibold)) ?? NSImage(),
+                              target: self, action: action)
+        button.isBordered = false
+        button.toolTip = tip
+        button.setAccessibilityLabel(tip)
+        button.widthAnchor.constraint(equalToConstant: 28).isActive = true
+        button.heightAnchor.constraint(equalToConstant: 28).isActive = true
+        return button
     }
 
     private func buildEmptyState() {
@@ -530,7 +588,7 @@ final class LibraryWindowController: NSObject, NSWindowDelegate, NSCollectionVie
         widthSlider.controlSize = .small
         widthSlider.target = self
         widthSlider.action = #selector(widthChanged(_:))
-        widthSlider.widthAnchor.constraint(equalToConstant: 96).isActive = true
+        widthSlider.widthAnchor.constraint(equalToConstant: 76).isActive = true
         widthSlider.toolTip = loc("Stroke width · text size (1–20px)", "선 굵기 · 텍스트 크기 (1–20px)")
 
         widthLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
@@ -588,9 +646,9 @@ final class LibraryWindowController: NSObject, NSWindowDelegate, NSCollectionVie
             if styleControls == nil { styleControls = buildStyleControls() }
             return viewItem(itemIdentifier, view: styleControls!, label: loc("Style", "스타일"))
         case ToolbarID.undo:
-            return actionItem(itemIdentifier, symbol: "arrow.uturn.backward", label: loc("Undo", "되돌리기"), tip: loc("Undo (⌘Z)", "되돌리기 (⌘Z)"), action: #selector(undoEdit))
+            return actionItem(itemIdentifier, symbol: "arrow.uturn.backward", label: loc("Undo", "되돌리기"), tip: loc("Undo (⌘Z)", "되돌리기 (⌘Z)"), action: #selector(undoEdit), priority: .low)
         case ToolbarID.redo:
-            return actionItem(itemIdentifier, symbol: "arrow.uturn.forward", label: loc("Redo", "다시 실행"), tip: loc("Redo (⇧⌘Z)", "다시 실행 (⇧⌘Z)"), action: #selector(redoEdit))
+            return actionItem(itemIdentifier, symbol: "arrow.uturn.forward", label: loc("Redo", "다시 실행"), tip: loc("Redo (⇧⌘Z)", "다시 실행 (⇧⌘Z)"), action: #selector(redoEdit), priority: .low)
         case ToolbarID.copy:
             return actionItem(itemIdentifier, symbol: "doc.on.clipboard", label: loc("Copy", "복사"), tip: loc("Copy to clipboard (⌘C)", "클립보드에 복사 (⌘C)"), action: #selector(copySelected))
         case ToolbarID.save:
@@ -614,7 +672,7 @@ final class LibraryWindowController: NSObject, NSWindowDelegate, NSCollectionVie
                 ?? NSImage(systemSymbolName: "rectangle.compress.vertical", accessibilityDescription: tips[i])
             control.setImage(image, forSegment: i)
             control.setToolTip(tips[i], forSegment: i)
-            control.setWidth(32, forSegment: i)
+            control.setWidth(30, forSegment: i)
         }
         if !alreadySized { control.selectedSegment = -1 }   // 재구성 시엔 현재 도구 선택 유지
     }
@@ -732,7 +790,7 @@ final class LibraryWindowController: NSObject, NSWindowDelegate, NSCollectionVie
             return hasImage && editorView.canUndo
         case #selector(redoEdit):
             return hasImage && editorView.canRedo
-        case #selector(copySelected):
+        case #selector(copySelected), #selector(pinSelected):
             return hasImage
         case #selector(saveSelected), #selector(revealSelected), #selector(deleteSelected):
             return selectedItem != nil
@@ -743,8 +801,11 @@ final class LibraryWindowController: NSObject, NSWindowDelegate, NSCollectionVie
         }
     }
 
-    private func actionItem(_ id: NSToolbarItem.Identifier, symbol: String, label: String, tip: String, action: Selector) -> NSToolbarItem {
+    /// 창이 좁을 때는 키보드로 대신하기 쉬운 되돌리기부터 »로 밀리고, 파일 동작(복사·저장·Finder·삭제)은 끝까지 남는다.
+    private func actionItem(_ id: NSToolbarItem.Identifier, symbol: String, label: String, tip: String, action: Selector,
+                            priority: NSToolbarItem.VisibilityPriority = .high) -> NSToolbarItem {
         let item = NSToolbarItem(itemIdentifier: id)
+        item.visibilityPriority = priority
         item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
         item.label = label
         item.paletteLabel = label
@@ -819,24 +880,26 @@ final class LibraryWindowController: NSObject, NSWindowDelegate, NSCollectionVie
             videoEditorView.isHidden = true
             unloadAnimatedImageView()
             previewScroll.isHidden = true
-            zoomBadge.isHidden = true
+            setBadgesHidden(true)
             emptyState.isHidden = false
             updateWindowSubtitle()
             window?.toolbar?.validateVisibleItems()
         }
     }
 
+    /// 캔버스 왼쪽 아래 정보: 현재 이미지의 픽셀 크기와 전체 항목 수.
     private func updateWindowSubtitle() {
-        guard totalItemCount > 0 else {
-            window?.subtitle = ""
-            return
-        }
         let countText = loc(totalItemCount == 1 ? "1 item" : "\(totalItemCount) items", "\(totalItemCount)개 항목")
         if selectedItem?.kind == .image, let size = editorView.image?.size, size.width > 0, size.height > 0 {
-            window?.subtitle = "\(countText) · \(Int(size.width.rounded())) × \(Int(size.height.rounded()))"
+            infoLabel.stringValue = "\(Int(size.width.rounded())) × \(Int(size.height.rounded())) px  ·  \(countText)"
         } else {
-            window?.subtitle = countText
+            infoLabel.stringValue = countText
         }
+    }
+
+    private func setBadgesHidden(_ hidden: Bool) {
+        zoomBadge.isHidden = hidden
+        infoBadge.isHidden = hidden
     }
 
     /// 목록(최신순)을 오늘 / 어제 / 최근 7일 / 이전 섹션으로 나눈다.
@@ -898,7 +961,7 @@ final class LibraryWindowController: NSObject, NSWindowDelegate, NSCollectionVie
             editorView.image = nil
             unloadAnimatedImageView()
             previewScroll.isHidden = true
-            zoomBadge.isHidden = true
+            setBadgesHidden(true)
             videoEditorView.isHidden = false
             videoEditorView.load(url: item.url)
         case .animatedImage:
@@ -906,14 +969,14 @@ final class LibraryWindowController: NSObject, NSWindowDelegate, NSCollectionVie
             videoEditorView.stop()
             videoEditorView.isHidden = true
             previewScroll.isHidden = true
-            zoomBadge.isHidden = true
+            setBadgesHidden(true)
             showAnimatedImagePreview(item)
         case .image:
             videoEditorView.stop()
             videoEditorView.isHidden = true
             unloadAnimatedImageView()
             previewScroll.isHidden = false
-            zoomBadge.isHidden = false
+            setBadgesHidden(false)
             showImagePreview(item)
         }
         updateWindowSubtitle()
@@ -957,12 +1020,22 @@ final class LibraryWindowController: NSObject, NSWindowDelegate, NSCollectionVie
             guard let self, self.previewGeneration == generation, self.selectedItem?.url == item.url else { return }
             switch result {
             case .success(let (image, annotations, assets)):
+                self.fadeInPreview()
                 self.editorView.image = image
                 if let annotations { self.editorView.restoreAnnotations(from: annotations, assets: assets) }
             case .failure(let error):
                 OperationErrorPresenter.show(error, action: loc("Could not open the image", "이미지를 열지 못했습니다"))
             }
         }
+    }
+
+    /// 항목을 넘길 때 새 그림이 툭 끊기지 않고 스며들게 한다.
+    private func fadeInPreview() {
+        let fade = CATransition()
+        fade.type = .fade
+        fade.duration = 0.16
+        previewScroll.wantsLayer = true
+        previewScroll.layer?.add(fade, forKey: "preview")
     }
 
     private func updateZoomLabel() {
@@ -985,8 +1058,14 @@ final class LibraryWindowController: NSObject, NSWindowDelegate, NSCollectionVie
                         viewForSupplementaryElementOfKind kind: NSCollectionView.SupplementaryElementKind,
                         at indexPath: IndexPath) -> NSView {
         let header = collectionView.makeSupplementaryView(ofKind: kind, withIdentifier: headerIdentifier, for: indexPath)
-        (header as? ThumbnailSectionHeader)?.title = sections[indexPath.section].title
+        (header as? ThumbnailSectionHeader)?.configure(title: sections[indexPath.section].title,
+                                                       count: sections[indexPath.section].items.count)
         return header
+    }
+
+    func collectionView(_ collectionView: NSCollectionView, layout collectionViewLayout: NSCollectionViewLayout,
+                        sizeForItemAt indexPath: IndexPath) -> NSSize {
+        ThumbnailGrid.itemSize(forWidth: sidebarContentWidth)
     }
 
     func collectionView(_ collectionView: NSCollectionView, itemForRepresentedObjectAt indexPath: IndexPath) -> NSCollectionViewItem {
@@ -994,6 +1073,11 @@ final class LibraryWindowController: NSObject, NSWindowDelegate, NSCollectionVie
         guard let libraryItem = item(at: indexPath) else { return cell }
         // 셀 재사용 대비: 비동기 로드 후 셀이 가리키는 URL이 그대로일 때만 적용.
         cell.configure(with: libraryItem)
+        cell.onCopy = { [weak self, weak cell] in
+            if self?.copyImageFile(at: libraryItem.url) == true { cell?.confirmCopied() }
+        }
+        cell.onPin = { [weak self] in self?.pinImageFile(at: libraryItem.url) }
+        cell.onTrash = { [weak self] in self?.moveToTrash(libraryItem.url) }
         cell.thumbnail = nil
         CaptureLibrary.shared.thumbnail(for: libraryItem.url) { image in
             if cell.representedURL == libraryItem.url { cell.thumbnail = image }
@@ -1044,6 +1128,66 @@ final class LibraryWindowController: NSObject, NSWindowDelegate, NSCollectionVie
         }
         guard let png else { return nil }
         return CaptureLibrary.writeDragCopy(png, named: item.url.lastPathComponent)
+    }
+
+    // MARK: 파일 단위 동작 (썸네일 HUD · 사이드바 카드 공용)
+
+    /// 공유해도 되는 파일: 주석(모자이크 가림 포함)이 있으면 합성본, 없으면 원본. 합성에 실패하면 nil.
+    func shareableFileURL(for url: URL) -> URL? {
+        let item = LibraryItem(url: url, date: Date())
+        return item.kind == .image ? dragFileURL(for: item) : url
+    }
+
+    @discardableResult
+    func copyImageFile(at url: URL) -> Bool {
+        guard LibraryItem(url: url, date: Date()).kind == .image,
+              let source = shareableFileURL(for: url), let data = try? Data(contentsOf: source) else {
+            showToast(loc("Could not copy the image", "이미지를 복사하지 못했습니다"), symbol: "exclamationmark.triangle.fill")
+            return false
+        }
+        CaptureOutput.copyToClipboard(pngData: data)
+        return true
+    }
+
+    func pinImageFile(at url: URL, near point: CGPoint? = nil) {
+        guard let source = shareableFileURL(for: url), let data = try? Data(contentsOf: source),
+              let rep = NSBitmapImageRep(data: data), let image = rep.cgImage else {
+            showToast(loc("Could not pin the image", "이미지를 고정하지 못했습니다"), symbol: "exclamationmark.triangle.fill")
+            return
+        }
+        // PNG에 기록된 DPI로 원래 화면에서 보던 배율을 되찾는다.
+        let scale = rep.size.width > 0 ? CGFloat(rep.pixelsWide) / rep.size.width : 1
+        PinnedImage.pin(image, scale: scale, near: point ?? window.map { CGPoint(x: $0.frame.midX, y: $0.frame.midY) })
+    }
+
+    @objc private func pinSelected() {
+        guard let item = selectedItem, item.kind == .image else { return }
+        pinImageFile(at: item.url)
+    }
+
+    func moveToTrash(_ url: URL) {
+        editorView.flushPendingAnnotationChanges()
+        // 보고 있던 항목을 지우면 목록 맨 위로 튀지 않고 바로 옆 항목으로 넘어간다.
+        let neighbor = selectedItem?.url == url ? neighborURL(of: url) : nil
+        CaptureLibrary.shared.delete(LibraryItem(url: url, date: Date())) { [weak self] result in
+            switch result {
+            case .success:
+                if self?.selectedItem?.url == url {
+                    self?.selectedItem = nil
+                    self?.requestedSelection = neighbor
+                }
+                self?.showToast(loc("Moved to Trash", "휴지통으로 이동함"), symbol: "trash.fill")
+            case .failure(let error):
+                OperationErrorPresenter.show(error, action: loc("Could not move to Trash", "휴지통으로 이동하지 못했습니다"))
+            }
+        }
+    }
+
+    private func neighborURL(of url: URL) -> URL? {
+        let all = sections.flatMap(\.items)
+        guard let index = all.firstIndex(where: { $0.url == url }) else { return nil }
+        if all.indices.contains(index + 1) { return all[index + 1].url }
+        return index > 0 ? all[index - 1].url : nil
     }
 
     // MARK: 편집 도구 액션
@@ -1120,35 +1264,39 @@ final class LibraryWindowController: NSObject, NSWindowDelegate, NSCollectionVie
     private var canInsertImage: Bool { window?.isKeyWindow == true && hasOpenImage }
     private var hasOpenImage: Bool { selectedItem?.kind == .image && editorView.image != nil }
 
-    private func showToast(_ message: String) {
-        guard let content = window?.contentView else { return }
+    private func showToast(_ message: String, symbol: String = "checkmark.circle.fill") {
+        guard let content = window?.contentView, window?.isVisible == true else { return }
+        toast?.removeFromSuperview()          // 연달아 누르면 겹쳐 쌓이지 않고 새 알림으로 바뀐다
         let pill = HUDSurfaceView(frame: .zero)
         pill.translatesAutoresizingMaskIntoConstraints = false
+        toast = pill
 
+        let icon = NSImageView(image: NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
+            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 13, weight: .semibold)) ?? NSImage())
+        icon.contentTintColor = symbol == "checkmark.circle.fill" ? .systemGreen : .white
         let label = NSTextField(labelWithString: message)
         label.textColor = .white
-        label.font = .systemFont(ofSize: 12, weight: .medium)
-        label.translatesAutoresizingMaskIntoConstraints = false
-        pill.addSubview(label)
+        label.font = .systemFont(ofSize: 12.5, weight: .semibold)
+        let row = NSStackView(views: [icon, label])
+        row.spacing = 7
+        row.translatesAutoresizingMaskIntoConstraints = false
+        pill.addSubview(row)
         content.addSubview(pill)
 
         NSLayoutConstraint.activate([
-            label.topAnchor.constraint(equalTo: pill.topAnchor, constant: 7),
-            label.bottomAnchor.constraint(equalTo: pill.bottomAnchor, constant: -7),
-            label.leadingAnchor.constraint(equalTo: pill.leadingAnchor, constant: 14),
-            label.trailingAnchor.constraint(equalTo: pill.trailingAnchor, constant: -14),
-            pill.centerXAnchor.constraint(equalTo: content.centerXAnchor),
-            pill.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -26)
+            row.topAnchor.constraint(equalTo: pill.topAnchor, constant: 10),
+            row.bottomAnchor.constraint(equalTo: pill.bottomAnchor, constant: -10),
+            row.leadingAnchor.constraint(equalTo: pill.leadingAnchor, constant: 14),
+            row.trailingAnchor.constraint(equalTo: pill.trailingAnchor, constant: -16),
+            pill.centerXAnchor.constraint(equalTo: (previewContainer ?? content).centerXAnchor),
+            pill.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -58)
         ])
+        content.layoutSubtreeIfNeeded()
+        Motion.popIn(pill, scale: 0.86, dy: -12)
 
-        pill.alphaValue = 0
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.15
-            pill.animator().alphaValue = 1
-        }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.3) {
             NSAnimationContext.runAnimationGroup({ context in
-                context.duration = 0.3
+                context.duration = 0.25
                 pill.animator().alphaValue = 0
             }, completionHandler: { pill.removeFromSuperview() })
         }
@@ -1248,16 +1396,7 @@ final class LibraryWindowController: NSObject, NSWindowDelegate, NSCollectionVie
 
     @objc private func deleteSelected() {
         guard let item = selectedItem else { return }
-        editorView.flushPendingAnnotationChanges()
-        CaptureLibrary.shared.delete(item) { [weak self] result in
-            switch result {
-            case .success:
-                if self?.selectedItem?.url == item.url { self?.selectedItem = nil }
-                self?.showToast(loc("Moved to Trash", "휴지통으로 이동함"))
-            case .failure(let error):
-                OperationErrorPresenter.show(error, action: loc("Could not move to Trash", "휴지통으로 이동하지 못했습니다"))
-            }
-        }
+        moveToTrash(item.url)
     }
 
     #if DEBUG
@@ -1265,13 +1404,29 @@ final class LibraryWindowController: NSObject, NSWindowDelegate, NSCollectionVie
     func debugSnapshot(to path: String, completion: @escaping () -> Void) {
         guard let window else { completion(); return }
         let windowID = CGWindowID(window.windowNumber)
+        let defaults = UserDefaults.standard
+        if defaults.double(forKey: "SnapshotWidth") > 0 {
+            window.setFrame(NSRect(x: window.frame.minX, y: window.frame.minY, width: defaults.double(forKey: "SnapshotWidth"),
+                                   height: max(460, defaults.double(forKey: "SnapshotHeight"))), display: true)
+        }
+        if defaults.double(forKey: "SnapshotSidebar") > 0 {
+            splitViewController?.splitView.setPosition(defaults.double(forKey: "SnapshotSidebar"), ofDividerAt: 0)
+        }
+        if defaults.bool(forKey: "SnapshotToast") { showToast(loc("Copied to clipboard", "클립보드에 복사됨")) }
         Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(500))
+            if let second = sections.first?.items.indices.dropFirst().first {
+                (collectionView.item(at: IndexPath(item: second, section: 0)) as? ThumbnailItem)?.debugSetHovering(true)
+            }
+            try? await Task.sleep(for: .milliseconds(400))
             // 1순위: 윈도우 서버 합성 결과(재질·툴바 포함). 권한이 없으면 뷰 계층 렌더로 대체.
             if let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true),
                let scWindow = content.windows.first(where: { $0.windowID == windowID }),
                let result = try? await StillImageCapturer.captureWindow(scWindow) {
                 let rep = NSBitmapImageRep(cgImage: result.image)
                 try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
+            } else if let image = DebugStage.ownWindowImage(window) {
+                try? NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
             } else if let frameView = window.contentView?.superview,
                       let rep = frameView.bitmapImageRepForCachingDisplay(in: frameView.bounds) {
                 frameView.cacheDisplay(in: frameView.bounds, to: rep)
@@ -1283,6 +1438,21 @@ final class LibraryWindowController: NSObject, NSWindowDelegate, NSCollectionVie
     #endif
 
     func windowDidResize(_ notification: Notification) {
+        previewScroll.refitIfNeeded()
+    }
+
+    private var sidebarContentWidth: CGFloat {
+        collectionView.enclosingScrollView?.contentView.frame.width ?? collectionView.bounds.width
+    }
+
+    /// 사이드바 폭이 바뀌면 카드 크기와 열 수를 다시 계산한다.
+    @objc private func sidebarFrameChanged() {
+        let width = sidebarContentWidth
+        guard abs(width - lastSidebarWidth) > 0.5 else { return }
+        lastSidebarWidth = width
+        let context = NSCollectionViewFlowLayoutInvalidationContext()
+        context.invalidateFlowLayoutDelegateMetrics = true
+        collectionView.collectionViewLayout?.invalidateLayout(with: context)
         previewScroll.refitIfNeeded()
     }
 
@@ -1303,6 +1473,22 @@ final class LibraryWindowController: NSObject, NSWindowDelegate, NSCollectionVie
             self.keyMonitor = nil
         }
     }
+}
+
+/// 미리보기 캔버스 바탕. 라이트/다크가 바뀌면 스스로 다시 칠한다.
+private final class CanvasView: NSView {
+    private let color: NSColor
+
+    init(color: NSColor) {
+        self.color = color
+        super.init(frame: .zero)
+        wantsLayer = true
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override var wantsUpdateLayer: Bool { true }
+    override func updateLayer() { layer?.backgroundColor = color.cgColor }
 }
 
 /// 미리 만든 뷰를 그대로 감싸는 얇은 뷰 컨트롤러 (NSSplitViewController 항목용).
@@ -1333,36 +1519,120 @@ final class ThumbnailCollectionView: NSCollectionView {
     }
 }
 
-/// 확대/축소 가능한 스크롤뷰.
-/// - ⌘+스크롤: 마우스 위치 기준 확대/축소
-/// - ⌘+ / ⌘- / ⌘0: 확대 / 축소 / 창에 맞춤
+/// 사이드바 카드 크기. 폭을 남기지 않고 채우되, 넓히면 열이 늘어난다.
+enum ThumbnailGrid {
+    static let inset: CGFloat = 12
+    static let spacing: CGFloat = 10
+    private static let minimumItemWidth: CGFloat = 136
+
+    static func itemSize(forWidth width: CGFloat) -> NSSize {
+        // 창을 처음 만들거나 사이드바를 접는 동안에는 폭이 0에 가깝다. 항목이 컨테이너보다 넓으면 레이아웃 경고가 난다.
+        let available = max(1, width - inset * 2)
+        let columns = max(1, floor((available + spacing) / (minimumItemWidth + spacing)))
+        let itemWidth = floor((available - spacing * (columns - 1)) / columns)
+        return NSSize(width: itemWidth, height: floor(itemWidth * 0.625) + 28)
+    }
+}
+
+/// 날짜 섹션 머리글: 이름 + 개수.
 final class ThumbnailSectionHeader: NSView, NSCollectionViewElement {
     private let label = NSTextField(labelWithString: "")
+    private let countLabel = NSTextField(labelWithString: "")
 
-    var title: String = "" {
-        didSet { label.stringValue = title }
+    func configure(title: String, count: Int) {
+        label.stringValue = title
+        countLabel.stringValue = "\(count)"
     }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
-        label.font = .systemFont(ofSize: 11, weight: .semibold)
-        label.textColor = .secondaryLabelColor
-        label.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(label)
+        label.font = .systemFont(ofSize: 12, weight: .bold)
+        label.textColor = .labelColor
+        countLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
+        countLabel.textColor = .tertiaryLabelColor
+        for view in [label, countLabel] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(view)
+        }
         NSLayoutConstraint.activate([
-            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
-            label.centerYAnchor.constraint(equalTo: centerYAnchor, constant: 2)
+            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: ThumbnailGrid.inset + 2),
+            label.centerYAnchor.constraint(equalTo: centerYAnchor, constant: 1),
+            countLabel.leadingAnchor.constraint(equalTo: label.trailingAnchor, constant: 6),
+            countLabel.firstBaselineAnchor.constraint(equalTo: label.firstBaselineAnchor)
         ])
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 }
 
-/// 그리드 셀: 썸네일 + 상대 시간 + 종류 배지(GIF/MP4).
+/// 카드 배경. 라이트/다크 전환과 호버·선택 상태를 스스로 다시 칠한다.
+private final class ThumbnailCardView: NSView {
+    var isSelected = false { didSet { if isSelected != oldValue { refresh(animated: true) } } }
+    private(set) var hovering = false
+    var onHoverChanged: ((Bool) -> Void)?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.cornerRadius = 12
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        refresh(animated: false)
+    }
+
+    /// 스크롤로 카드가 커서 밑을 지나가면 enter/exit가 오지 않는다 → 추적 영역이 갱신될 때 실제 위치로 다시 맞춘다.
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: bounds, options: [.activeInActiveApp, .mouseEnteredAndExited, .inVisibleRect], owner: self))
+        if let window, hovering { setHovering(bounds.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil))) }
+    }
+
+    override func mouseEntered(with event: NSEvent) { setHovering(true) }
+    override func mouseExited(with event: NSEvent) { setHovering(false) }
+
+    func setHovering(_ value: Bool) {
+        guard value != hovering else { return }
+        hovering = value
+        refresh(animated: true)
+        onHoverChanged?(value)
+    }
+
+    func refresh(animated: Bool) {
+        guard let layer else { return }
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            let fill = isSelected ? Brand.red.withAlphaComponent(0.13)
+                : NSColor.labelColor.withAlphaComponent(hovering ? 0.10 : 0.05)
+            let border = isSelected ? Brand.red : NSColor.labelColor.withAlphaComponent(0.06)
+            layer.borderWidth = isSelected ? 2 : 1
+            if animated {
+                Motion.animate(layer, "backgroundColor", to: fill.cgColor)
+                Motion.animate(layer, "borderColor", to: border.cgColor)
+            } else {
+                layer.backgroundColor = fill.cgColor
+                layer.borderColor = border.cgColor
+            }
+        }
+    }
+}
+
+/// 그리드 셀: 썸네일 + 상대 시간 + 종류 배지(GIF/MP4). 커서를 올리면 복사·고정·삭제가 바로 나온다.
 final class ThumbnailItem: NSCollectionViewItem {
+    private let card = ThumbnailCardView()
     private let thumbView = NSImageView()
     private let timeLabel = NSTextField(labelWithString: "")
     private let badgeLabel = NSTextField(labelWithString: "")
+    private let actions = NSStackView()
+    private var copyButton: HUDIconButton?
+    private var pinButton: HUDIconButton?
+
+    var onCopy: (() -> Void)?
+    var onPin: (() -> Void)?
+    var onTrash: (() -> Void)?
 
     /// 비동기 썸네일 로드 시 셀 재사용을 구분하기 위한 현재 표시 대상.
     private(set) var representedURL: URL?
@@ -1371,10 +1641,14 @@ final class ThumbnailItem: NSCollectionViewItem {
         didSet { thumbView.image = thumbnail }
     }
 
+    func confirmCopied() { copyButton?.confirm() }
+
     func configure(with item: LibraryItem) {
         representedURL = item.url
         timeLabel.stringValue = Self.relativeTime(item.date)
         view.toolTip = item.url.lastPathComponent
+        copyButton?.isHidden = item.kind != .image
+        pinButton?.isHidden = item.kind != .image
         switch item.kind {
         case .image:
             badgeLabel.isHidden = true
@@ -1387,24 +1661,32 @@ final class ThumbnailItem: NSCollectionViewItem {
         }
     }
 
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        card.setHovering(false)
+        onCopy = nil
+        onPin = nil
+        onTrash = nil
+    }
+
     override func loadView() {
-        let container = NSView()
-        container.wantsLayer = true
-        container.layer?.cornerRadius = Brand.innerCornerRadius
-        container.layer?.backgroundColor = NSColor.windowBackgroundColor.withAlphaComponent(0.82).cgColor
-        container.layer?.borderColor = Brand.red.cgColor
-        view = container
+        view = card
+        card.refresh(animated: false)
+        card.onHoverChanged = { [weak self] in self?.showActions($0) }
 
         thumbView.imageScaling = .scaleProportionallyUpOrDown
+        thumbView.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        thumbView.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
+        thumbView.unregisterDraggedTypes()
         thumbView.translatesAutoresizingMaskIntoConstraints = false
-        container.addSubview(thumbView)
+        card.addSubview(thumbView)
 
-        timeLabel.font = .systemFont(ofSize: 10, weight: .medium)
+        timeLabel.font = .monospacedDigitSystemFont(ofSize: 10.5, weight: .medium)
         timeLabel.textColor = .secondaryLabelColor
         timeLabel.lineBreakMode = .byTruncatingTail
         timeLabel.maximumNumberOfLines = 1
         timeLabel.translatesAutoresizingMaskIntoConstraints = false
-        container.addSubview(timeLabel)
+        card.addSubview(timeLabel)
 
         badgeLabel.font = .systemFont(ofSize: 9, weight: .bold)
         badgeLabel.textColor = .white
@@ -1414,31 +1696,65 @@ final class ThumbnailItem: NSCollectionViewItem {
         badgeLabel.layer?.cornerRadius = 4
         badgeLabel.isHidden = true
         badgeLabel.translatesAutoresizingMaskIntoConstraints = false
-        container.addSubview(badgeLabel)
+        card.addSubview(badgeLabel)
+
+        let copy = HUDIconButton(symbol: "doc.on.doc", tip: loc("Copy to clipboard", "클립보드에 복사"), side: 24, pointSize: 11) { [weak self] in self?.onCopy?() }
+        let pin = HUDIconButton(symbol: "pin", tip: loc("Pin to screen", "화면에 고정"), side: 24, pointSize: 11) { [weak self] in self?.onPin?() }
+        let trash = HUDIconButton(symbol: "trash", tip: loc("Move to Trash", "휴지통으로 이동"), side: 24, pointSize: 11, destructive: true) { [weak self] in self?.onTrash?() }
+        copyButton = copy
+        pinButton = pin
+        [copy, pin, trash].forEach(actions.addArrangedSubview)
+        actions.spacing = 1
+        actions.edgeInsets = NSEdgeInsets(top: 3, left: 3, bottom: 3, right: 3)
+        actions.wantsLayer = true
+        actions.layer?.backgroundColor = NSColor(white: 0.06, alpha: 0.82).cgColor
+        actions.layer?.cornerRadius = 15
+        actions.alphaValue = 0
+        actions.isHidden = true
+        actions.translatesAutoresizingMaskIntoConstraints = false
+        card.addSubview(actions)
 
         NSLayoutConstraint.activate([
-            thumbView.topAnchor.constraint(equalTo: container.topAnchor, constant: 5),
-            thumbView.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 5),
-            thumbView.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -5),
+            thumbView.topAnchor.constraint(equalTo: card.topAnchor, constant: 7),
+            thumbView.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 7),
+            thumbView.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -7),
             thumbView.bottomAnchor.constraint(equalTo: timeLabel.topAnchor, constant: -4),
 
-            timeLabel.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 7),
-            timeLabel.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -5),
+            timeLabel.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 9),
+            timeLabel.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -6),
             timeLabel.heightAnchor.constraint(equalToConstant: 14),
 
-            badgeLabel.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -7),
+            badgeLabel.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -8),
             badgeLabel.centerYAnchor.constraint(equalTo: timeLabel.centerYAnchor),
             badgeLabel.leadingAnchor.constraint(greaterThanOrEqualTo: timeLabel.trailingAnchor, constant: 4),
             badgeLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: 28),
-            badgeLabel.heightAnchor.constraint(equalToConstant: 13)
+            badgeLabel.heightAnchor.constraint(equalToConstant: 13),
+
+            actions.topAnchor.constraint(equalTo: card.topAnchor, constant: 6),
+            actions.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -6)
         ])
     }
 
-    override var isSelected: Bool {
-        didSet {
-            view.layer?.borderWidth = isSelected ? 2 : 0
-        }
+    private func showActions(_ visible: Bool) {
+        if visible { actions.isHidden = false }
+        NSAnimationContext.runAnimationGroup({ context in
+            context.duration = Motion.quick
+            actions.animator().alphaValue = visible ? 1 : 0
+        }, completionHandler: { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, !self.card.hovering else { return }
+                self.actions.isHidden = true
+            }
+        })
     }
+
+    override var isSelected: Bool {
+        didSet { card.isSelected = isSelected }
+    }
+
+    #if DEBUG
+    func debugSetHovering(_ hovering: Bool) { card.setHovering(hovering) }
+    #endif
 
     /// "방금 전" / "14:03" / "어제 14:03" / "8월 20일" — 파일명 대신 사람이 읽는 시간.
     private static func relativeTime(_ date: Date) -> String {
