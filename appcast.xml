@@ -6,19 +6,25 @@
     <description>oh-my-opensnap 업데이트</description>
     <language>ko</language>
     <item>
-      <title>1.0.107</title>
-      <pubDate>수, 09 12월 2026 10:05:31 +0000</pubDate>
-      <sparkle:version>108</sparkle:version>
-      <sparkle:shortVersionString>1.0.107</sparkle:shortVersionString>
+      <title>1.0.108</title>
+      <pubDate>화, 22 12월 2026 01:31:10 +0000</pubDate>
+      <sparkle:version>109</sparkle:version>
+      <sparkle:shortVersionString>1.0.108</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-      <description><![CDATA[<h2>oh-my-opensnap 1.0.107</h2>
+      <description><![CDATA[<h2>oh-my-opensnap 1.0.108</h2>
 <ul>
-<li>동영상 녹화 빨간펜 투명 오버레이에서 마우스 클릭·드래그가 아래 창으로 통과해 실제로 그려지지 않던 문제 수정 (실제 MP4 녹화 영상에 실시간 빨간펜 판서가 그대로 담김)</li>
-<li>영역 선택 직후 뜨는 선택 HUD에 `영상 촬영 시 바로 빨간펜 자유모드 켜기` 체크 토글을 추가해 체크 유무에 따라 촬영 시작과 동시에 마우스로 바로 화면에 표시 가능</li>
-<li>녹화 중 컨트롤 바에 `되돌리기` 버튼 추가 (`빨간펜 ON` · `되돌리기` · `지우기` · `일시정지` · `중지`)</li>
-<li>빨간펜 자동 토글을 영상 촬영 전용으로 정리하고 라이브러리 상단 툴바의 `[복사][저장][Finder][삭제]` 버튼이 밀리지 않도록 복구 (편집기 주석 도구의 자유 펜 `P`는 그대로 유지)</li>
+<li>캡처하는 순간 잡힌 영역이 반짝인 뒤 그림이 그대로 썸네일 HUD로 날아가 안착 — 무엇이 잡혔고 어디로 갔는지 한눈에 보이고, HUD는 캡처한 화면에 바로 떠서 `복사 중… → 복사됨`과 픽셀 크기를 알려 줌</li>
+<li>썸네일 HUD에 커서를 올리면 `다시 복사`·`화면에 고정`·`편집`·`Finder`·`삭제` 버튼 표시, 그림을 끌면 파일로 바로 첨부(주석·모자이크 반영본), 두 손가락으로 오른쪽으로 쓸면 닫기</li>
+<li>캡처를 다른 앱 위에 띄워 두는 `화면에 고정` 추가 — 끌어서 이동, 스크롤·핀치로 크기 조절, 더블클릭이나 `Esc`로 닫기, 우클릭으로 불투명도 조절 (메뉴 막대에서 한 번에 모두 닫기)</li>
+<li>영역 선택 후 방향키로 1픽셀씩 이동(`⇧` 10픽셀, `⌥` 크기 조절), 선택 전 `C`로 확대경이 가리키는 픽셀의 HEX 색상 복사</li>
+<li>창 하이라이트가 창과 구역 사이를 부드럽게 옮겨 가고, 네 모서리 꺾쇠와 키캡 안내로 잡힐 범위와 쓸 수 있는 키를 또렷하게 표시</li>
+<li>선택·녹화·스크롤·썸네일 HUD를 macOS 26 Liquid Glass 표면과 스프링 모션으로 통일 (시스템 설정의 `동작 줄이기`를 켜면 이동·확대 효과 없이 표시)</li>
+<li>라이브러리 정리 — 사이드바 폭에 맞춰 카드 크기와 열 수가 바뀌고, 카드에 커서를 올리면 `복사`·`고정`·`삭제`를 바로 실행. 이미지 크기와 확대/축소(`−` `+`)는 캔버스 아래로 옮기고, 창을 좁혀도 `[복사][저장][Finder][삭제]` 버튼이 `»`로 밀리지 않음</li>
+<li>보고 있던 캡처를 삭제하면 목록 맨 위로 튀지 않고 바로 옆 항목으로 이동</li>
+<li>한글 입력 상태에서 `S`·`R`·`V` 같은 한 글자 단축키가 먹지 않던 문제 수정</li>
+<li>연속으로 캡처할 때 썸네일 HUD끼리 겹치던 문제와, 미리보기 여백에 투명 체커보드 무늬가 번지던 문제 수정</li>
 </ul>]]></description>
-      <enclosure url="https://raw.githubusercontent.com/Canine89/oh-my-opensnap/main/updates/oh-my-opensnap-1.0.107.zip" type="application/octet-stream" sparkle:edSignature="Hq3tsuaAPvjDdIrfcr8TG2T4ReRKYd5fcqoW4SmP3sFZFmxsDnaixeDp2Up1l9QUlNsX+VT3YTetoI2dCp5+DA==" length="5404300" />
+      <enclosure url="https://raw.githubusercontent.com/Canine89/oh-my-opensnap/main/updates/oh-my-opensnap-1.0.108.zip" type="application/octet-stream" sparkle:edSignature="fRp5zAigh54+UcqEjumBTAgpHJMxAbCsQ0kdxQ1t2lv4bQqmVVvHzWUIgVCD7Ah9DDvwm+pLyWwq/XJxQOfYAQ==" length="5483367" />
     </item>
   </channel>
 </rss>
